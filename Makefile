@@ -37,6 +37,11 @@ install: $(TARGET)
 	install -Dm0644 etc/monster-ctrl.load $(DESTDIR)/etc/modules-load.d/monster-ctrl.load
 	install -Dm0644 etc/monster-ctrl-fanprofile.service $(DESTDIR)/etc/systemd/system/monster-ctrl-fanprofile.service
 	install -Dm0644 etc/monster-ctrl-profile.service $(DESTDIR)/etc/systemd/system/monster-ctrl-profile.service
+	install -Dm0644 etc/70-openmonster-kbd.rules $(DESTDIR)/etc/udev/rules.d/70-openmonster-kbd.rules
+	install -d $(DESTDIR)/etc/openmonster
+	test -f $(DESTDIR)/etc/openmonster/kbd.conf || install -Dm0664 etc/kbd.conf $(DESTDIR)/etc/openmonster/kbd.conf
+	-chgrp video $(DESTDIR)/etc/openmonster/kbd.conf 2>/dev/null || true
+	-chmod 0664 $(DESTDIR)/etc/openmonster/kbd.conf 2>/dev/null || true
 	install -Dm644 LICENSE $(DESTDIR)$(PREFIX)/share/licenses/openmonster/LICENSE
 	@echo "OpenMonster kuruldu."
 	@echo "Uygulama: openmonster   |   CLI: sudo monsterctl status"
@@ -53,6 +58,8 @@ uninstall:
 	rm -f $(DESTDIR)/etc/modprobe.d/monster-ctrl.conf $(DESTDIR)/etc/modules-load.d/monster-ctrl.load
 	rm -f $(DESTDIR)/etc/systemd/system/monster-ctrl-fanprofile.service
 	rm -f $(DESTDIR)/etc/systemd/system/monster-ctrl-profile.service
+	rm -f $(DESTDIR)/etc/udev/rules.d/70-openmonster-kbd.rules
+	rm -f $(DESTDIR)/etc/openmonster/kbd.conf
 	@echo "Servisleri kapatmak icin: sudo systemctl disable --now monster-ctrl-profile monster-ctrl-fanprofile"
 
 clean:

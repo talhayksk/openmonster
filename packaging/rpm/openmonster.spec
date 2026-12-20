@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.1.2
+Version:        1.1.3
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -49,6 +49,12 @@ install -Dm0644 etc/monster-ctrl-profile.service \
     %{buildroot}%{_unitdir}/monster-ctrl-profile.service
 
 %post
+if [ -f /etc/openmonster/kbd.conf ]; then
+    chgrp video /etc/openmonster/kbd.conf >/dev/null 2>&1 || :
+    chmod 0664 /etc/openmonster/kbd.conf >/dev/null 2>&1 || :
+fi
+udevadm control --reload-rules >/dev/null 2>&1 || :
+udevadm trigger --subsystem-match=leds >/dev/null 2>&1 || :
 systemctl daemon-reload >/dev/null 2>&1 || :
 systemctl disable --now monster-ctrl-fanprofile.service >/dev/null 2>&1 || :
 systemctl enable --now monster-ctrl-profile.service >/dev/null 2>&1 || :
@@ -76,10 +82,23 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/share/icons/hicolor/scalable/apps/openmonster.svg
 %config(noreplace) /etc/modprobe.d/monster-ctrl.conf
 %config(noreplace) /etc/modules-load.d/monster-ctrl.load
+%config(noreplace) /etc/openmonster/kbd.conf
+/etc/udev/rules.d/70-openmonster-kbd.rules
 %{_unitdir}/monster-ctrl-fanprofile.service
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sun Dec 20 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.1.3-1
+- Fix keyboard RGB on Monster/Tongfang laptops: use the working
+  rgb:kbd_backlight LED (tuxedo_keyboard) with uniwill fallback and verify
+  brightness writes.
+- Persist keyboard color/brightness in /etc/openmonster/kbd.conf and apply
+  at boot via monster-ctrl-profile.service.
+- Add udev rule granting the video group write access to the keyboard LED;
+  tray/UI keyboard controls and animations no longer need the root helper.
+- Prevent duplicate GUI instances with a lock file.
+- Avoid conflicts with TUXEDO Control Center when both are installed.
+
 * Sun Oct 25 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.1.2-1
 - Make the update page state explicit: current/latest, update available,
   and package-not-ready states now show a clear button label.

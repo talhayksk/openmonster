@@ -24,7 +24,12 @@ rm -f /etc/modprobe.d/monster-ctrl.conf
 rm -f /etc/modules-load.d/monster-ctrl.load
 rm -f /etc/systemd/system/monster-ctrl-profile.service
 rm -f /etc/systemd/system/monster-ctrl-fanprofile.service
+rm -f /etc/udev/rules.d/70-openmonster-kbd.rules
+rm -f /etc/openmonster/kbd.conf
 
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
 fi

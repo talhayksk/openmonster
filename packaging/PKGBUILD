@@ -1,6 +1,6 @@
 # Maintainer: Talha Yuksek <talha.yuksek@hotmail.com>
 pkgname=openmonster
-pkgver=1.1.2
+pkgver=1.1.3
 pkgrel=1
 pkgdesc="Monster/Uniwill laptop control center: fan curves, RGB, battery, power limits"
 arch=('x86_64')
@@ -15,7 +15,7 @@ optdepends=(
   'v4l-utils: webcam goruntu ayarlari (v4l2-ctl)'
   'pacman-contrib: paket onbellegi temizligi (paccache)'
 )
-backup=('etc/modprobe.d/monster-ctrl.conf' 'etc/modules-load.d/monster-ctrl.load')
+backup=('etc/modprobe.d/monster-ctrl.conf' 'etc/modules-load.d/monster-ctrl.load' 'etc/openmonster/kbd.conf')
 install="$pkgname.install"
 source=("$pkgname-$pkgver.tar.gz")
 sha256sums=('SKIP')

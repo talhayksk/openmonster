@@ -53,13 +53,18 @@
 // ---- Sistem dosyalari ----
 #define HWMON_DIR            "/sys/class/hwmon"
 #define BAT_PATH             "/sys/class/power_supply/BAT0"
-#define KBD_LED              "/sys/class/leds/uniwill:multicolor:kbd_backlight"
+/* Tercih sirasi: tuxedo_keyboard (rgb:kbd_backlight) -> uniwill-laptop fallback.
+ * Monster/Tongfang kasalarda kernel uniwill-laptop LED'i (force=1) parlaklik
+ * yazimini uygulamiyor; tuxedo-drivers LED'i (rgb:kbd_backlight) calisiyor. */
+#define KBD_LED_RGB          "/sys/class/leds/rgb:kbd_backlight"
+#define KBD_LED_UNIWILL      "/sys/class/leds/uniwill:multicolor:kbd_backlight"
 #define RAPL_DIR             "/sys/class/powercap/intel-rapl:0"
 #define BACKLIGHT_DIR        "/sys/class/backlight"
 #define CPUFREQ_DIR          "/sys/devices/system/cpu/cpufreq"
 #define CPU_SYS_DIR          "/sys/devices/system/cpu"
 #define AUTO_CONFIG_DIR      "/etc/openmonster"
 #define AUTO_CONFIG_PATH     AUTO_CONFIG_DIR "/autoprofile.conf"
+#define KBD_CONFIG_PATH      AUTO_CONFIG_DIR "/kbd.conf"
 
 #define FAN_SAFETY_TEMP      70
 #define FAN_SAFETY_MIN_PCT   40
@@ -93,18 +98,60 @@ static int write_sys(const char *path, const char *content)
 	return 0;
 }
 
+static const char *kbd_led_base(void)
+{
+	if (access(KBD_LED_RGB "/max_brightness", R_OK) == 0) return KBD_LED_RGB;
+	if (access(KBD_LED_UNIWILL "/max_brightness", R_OK) == 0) return KBD_LED_UNIWILL;
+	return KBD_LED_RGB;
+}
+
 static int led_write(const char *file, const char *val)
 {
 	char path[256];
-	snprintf(path, sizeof(path), KBD_LED "/%s", file);
+	snprintf(path, sizeof(path), "%s/%s", kbd_led_base(), file);
 	return write_sys(path, val);
 }
 
 static int led_read(const char *file, char *buf, size_t len)
 {
 	char path[256];
-	snprintf(path, sizeof(path), KBD_LED "/%s", file);
+	snprintf(path, sizeof(path), "%s/%s", kbd_led_base(), file);
 	return read_sys(path, buf, len);
+}
+
+/* Rengi LED'in multi_max_intensity araligina olcekle ve yaz. */
+static int kbd_write_color(int r, int g, int b)
+{
+	char buf[96], v[32];
+	int mr = 255, mg = 255, mb = 255;
+	if (led_read("multi_max_intensity", buf, sizeof(buf)) == 0)
+		(void)sscanf(buf, "%d %d %d", &mr, &mg, &mb);
+	if (mr <= 0) mr = 255;
+	if (mg <= 0) mg = 255;
+	if (mb <= 0) mb = 255;
+	int sr = r * mr / 255, sg = g * mg / 255, sb = b * mb / 255;
+	if (r > 0 && sr == 0) sr = 1;
+	if (g > 0 && sg == 0) sg = 1;
+	if (b > 0 && sb == 0) sb = 1;
+	snprintf(v, sizeof(v), "%d %d %d", sr, sg, sb);
+	return led_write("multi_intensity", v);
+}
+
+/* Parlakligi yuzde olarak yaz; yazilan degeri ve max'i dondur. */
+static int kbd_write_brightness_pct(int pct, int *out_bri, int *out_max)
+{
+	char buf[32];
+	if (led_read("max_brightness", buf, sizeof(buf)) != 0) return -1;
+	int maxb = atoi(buf);
+	if (maxb <= 0) maxb = 255;
+	int bri = maxb * pct / 100;
+	if (pct > 0 && bri < 1) bri = 1;
+	char v[16];
+	snprintf(v, sizeof(v), "%d", bri);
+	if (led_write("brightness", v) != 0) return -1;
+	if (out_bri) *out_bri = bri;
+	if (out_max) *out_max = maxb;
+	return 0;
 }
 
 // hwmon numarasi boot'lar arasi degisebilir; "uniwill" adli hwmon'u bul
@@ -534,8 +581,9 @@ static int cmd_battery(int argc, char **argv)
 static int cmd_kbd(int argc, char **argv)
 {
 	char buf[96];
+	const char *led = kbd_led_base();
 	if (led_read("max_brightness", buf, sizeof(buf)) != 0) {
-		fprintf(stderr, "Klavye LED bulunamadi: %s\n", KBD_LED);
+		fprintf(stderr, "Klavye LED bulunamadi: %s\n", led);
 		return 1;
 	}
 	int maxb = atoi(buf);
@@ -547,20 +595,30 @@ static int cmd_kbd(int argc, char **argv)
 		if (led_read("brightness", buf, sizeof(buf)) == 0) bri = atoi(buf);
 		if (led_read("multi_intensity", buf, sizeof(buf)) == 0)
 			snprintf(col, sizeof(col), "%s", buf);
-		printf("Klavye RGB: parlaklik %d/%d (%d%%) | Renk (R G B): %s\n",
-		       bri, maxb, bri * 100 / maxb, col);
+		printf("Klavye RGB: parlaklik %d/%d (%d%%) | Renk (R G B): %s [%s]\n",
+		       bri, maxb, bri * 100 / maxb, col, led);
 		return 0;
 	}
 
 	if (strcmp(argv[1], "on") == 0) {
-		char v[16];
-		snprintf(v, sizeof(v), "%d", maxb);
-		if (led_write("brightness", v) != 0) { fprintf(stderr, "LED yazilamadi (root?)\n"); return 1; }
-		printf("Klavye isigi: TAM (%d/%d)\n", maxb, maxb);
+		int bri = 0, mx = 0;
+		if (kbd_write_brightness_pct(100, &bri, &mx) != 0) {
+			fprintf(stderr, "LED yazilamadi (root?)\n");
+			return 1;
+		}
+		if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri) {
+			fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
+			return 1;
+		}
+		printf("Klavye isigi: TAM (%d/%d)\n", bri, mx);
 		return 0;
 	}
 	if (strcmp(argv[1], "off") == 0) {
 		if (led_write("brightness", "0") != 0) { fprintf(stderr, "LED yazilamadi (root?)\n"); return 1; }
+		if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != 0) {
+			fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
+			return 1;
+		}
 		printf("Klavye isigi: KAPALI\n");
 		return 0;
 	}
@@ -574,34 +632,21 @@ static int cmd_kbd(int argc, char **argv)
 			fprintf(stderr, "R/G/B degerleri 0-255 araliginda olmali.\n");
 			return 2;
 		}
-		// LED kanallari 0..multi_max_intensity (genelde 0..50) araligini kabul eder;
-		// 0-255 degerleri bu araliga olcekle.
-		int mr = 50, mg = 50, mb = 50;
-		if (led_read("multi_max_intensity", buf, sizeof(buf)) == 0)
-			(void)sscanf(buf, "%d %d %d", &mr, &mg, &mb);
-		if (mr <= 0) mr = 255;
-		if (mg <= 0) mg = 255;
-		if (mb <= 0) mb = 255;
-		int sr = r * mr / 255, sg = g * mg / 255, sb = b * mb / 255;
-		if (r > 0 && sr == 0) sr = 1;   // tamamen kararmasin
-		if (g > 0 && sg == 0) sg = 1;
-		if (b > 0 && sb == 0) sb = 1;
-
-		char v[32];
-		snprintf(v, sizeof(v), "%d %d %d", sr, sg, sb);
-		if (led_write("multi_intensity", v) != 0) {
+		if (kbd_write_color(r, g, b) != 0) {
 			fprintf(stderr, "LED yazilamadi (root?)\n");
 			return 1;
 		}
-		// isik kapaliysa renk gorunmez; parlakligi ac
+		// isik kapaliysa renk gorunmez; parlakligi ac ve dogrula
 		if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) == 0) {
-			char b2[16];
-			snprintf(b2, sizeof(b2), "%d", maxb);
-			led_write("brightness", b2);
-			printf("Parlaklik 0 idi, acildi (%d/%d).\n", maxb, maxb);
+			int bri = 0, mx = 0;
+			if (kbd_write_brightness_pct(100, &bri, &mx) != 0 ||
+			    (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri)) {
+				fprintf(stderr, "LED parlakligi acilamadi (%s)\n", led);
+				return 1;
+			}
+			printf("Parlaklik 0 idi, acildi (%d/%d).\n", bri, mx);
 		}
-		printf("Klavye rengi: R=%d G=%d B=%d -> LED %d %d %d (max %d/%d/%d)\n",
-		       r, g, b, sr, sg, sb, mr, mg, mb);
+		printf("Klavye rengi: R=%d G=%d B=%d\n", r, g, b);
 		return 0;
 	}
 
@@ -613,10 +658,16 @@ static int cmd_kbd(int argc, char **argv)
 			"          monsterctl kbd color <R> <G> <B>\n");
 		return 2;
 	}
-	char v[16];
-	snprintf(v, sizeof(v), "%d", maxb * pct / 100);
-	if (led_write("brightness", v) != 0) { fprintf(stderr, "LED yazilamadi (root?)\n"); return 1; }
-	printf("Klavye parlaklik: %d%% (%d/%d)\n", pct, maxb * pct / 100, maxb);
+	int bri = 0, mx = 0;
+	if (kbd_write_brightness_pct(pct, &bri, &mx) != 0) {
+		fprintf(stderr, "LED yazilamadi (root?)\n");
+		return 1;
+	}
+	if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri) {
+		fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
+		return 1;
+	}
+	printf("Klavye parlaklik: %d%% (%d/%d)\n", pct, bri, mx);
 	return 0;
 }
 
@@ -1406,6 +1457,82 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 	return 0;
 }
 
+// ---- kalici klavye ayarlari (/etc/openmonster/kbd.conf) ----
+typedef struct {
+	int has_brightness, brightness;
+	int has_color;
+	int r, g, b;
+} kbd_config_t;
+
+static void parse_kbd_config(const char *path, kbd_config_t *k)
+{
+	memset(k, 0, sizeof(*k));
+	k->r = 255; k->g = 255; k->b = 255;
+	FILE *f = fopen(path, "r");
+	if (!f) return;
+	char line[512];
+	while (fgets(line, sizeof(line), f)) {
+		trim(line);
+		if (!line[0] || line[0] == '#') continue;
+		char *eq = strchr(line, '=');
+		if (!eq) continue;
+		*eq = '\0';
+		char *key = line, *val = eq + 1;
+		trim(key);
+		trim(val);
+		int v;
+		if (strcmp(key, "kbd_brightness") == 0) {
+			if (parse_int_range(val, 0, 100, &v) == 0) {
+				k->brightness = v;
+				k->has_brightness = 1;
+			}
+		} else if (strcmp(key, "kbd_color_r") == 0) {
+			if (parse_int_range(val, 0, 255, &v) == 0) { k->r = v; k->has_color = 1; }
+		} else if (strcmp(key, "kbd_color_g") == 0) {
+			if (parse_int_range(val, 0, 255, &v) == 0) { k->g = v; k->has_color = 1; }
+		} else if (strcmp(key, "kbd_color_b") == 0) {
+			if (parse_int_range(val, 0, 255, &v) == 0) { k->b = v; k->has_color = 1; }
+		}
+	}
+	fclose(f);
+}
+
+static void apply_kbd_config(const kbd_config_t *k)
+{
+	if (!k->has_brightness && !k->has_color) return;
+	char buf[32];
+	if (led_read("max_brightness", buf, sizeof(buf)) != 0) {
+		fprintf(stderr, "autoprofile: klavye LED bulunamadi (%s)\n", kbd_led_base());
+		fflush(stdout);
+		return;
+	}
+	int maxb = atoi(buf);
+	if (maxb <= 0) maxb = 255;
+	int ok = 1;
+	if (k->has_color && kbd_write_color(k->r, k->g, k->b) != 0)
+		ok = 0;
+	if (k->has_brightness) {
+		int bri = maxb * k->brightness / 100;
+		if (k->brightness > 0 && bri < 1) bri = 1;
+		char v[16];
+		snprintf(v, sizeof(v), "%d", bri);
+		if (led_write("brightness", v) != 0)
+			ok = 0;
+		else if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri)
+			ok = 0;
+	}
+	if (ok)
+		printf("autoprofile: klavye ayarlari uygulandi (parlaklik=%d%%, R=%d G=%d B=%d)\n",
+		       k->has_brightness ? k->brightness : -1,
+		       k->has_color ? k->r : -1,
+		       k->has_color ? k->g : -1,
+		       k->has_color ? k->b : -1);
+	else
+		fprintf(stderr, "autoprofile: klavye ayarlari yazilamadi (%s)\n",
+			kbd_led_base());
+	fflush(stdout);
+}
+
 static int auto_profile_present(const auto_profile_t *p)
 {
 	return p->name[0] || p->fan_mode[0] || p->pl1_w || p->pl2_w || p->pl4_w ||
@@ -1641,22 +1768,32 @@ static int cmd_autoprofile(int argc, char **argv)
 
 	auto_config_t cfg;
 	int loaded = parse_auto_config(path, &cfg) == 0;
+	kbd_config_t kcfg;
+	parse_kbd_config(KBD_CONFIG_PATH, &kcfg);
 	if (check) {
 		if (!loaded) {
 			fprintf(stderr, "autoprofile: ayar dosyasi okunamadi: %s\n", path);
 			return 1;
 		}
 		auto_print_config(&cfg);
+		if (kcfg.has_brightness || kcfg.has_color)
+			printf("  klavye: parlaklik=%s%d R=%d G=%d B=%d (dosya=%s)\n",
+			       kcfg.has_brightness ? "" : "-", kcfg.brightness,
+			       kcfg.r, kcfg.g, kcfg.b, KBD_CONFIG_PATH);
 		return 0;
 	}
 
-	struct stat st;
-	time_t cfg_mtime = 0;
-	off_t cfg_size = 0;
+	struct stat st, kst;
+	time_t cfg_mtime = 0, kbd_mtime = 0;
+	off_t cfg_size = 0, kbd_size = 0;
 	int have_stat = stat(path, &st) == 0;
 	if (have_stat) {
 		cfg_mtime = st.st_mtime;
 		cfg_size = st.st_size;
+	}
+	if (stat(KBD_CONFIG_PATH, &kst) == 0) {
+		kbd_mtime = kst.st_mtime;
+		kbd_size = kst.st_size;
 	}
 
 	int source = ac_online_c();
@@ -1665,6 +1802,7 @@ static int cmd_autoprofile(int argc, char **argv)
 	auto_profile_t *current = auto_pick_profile(&cfg, source == 1, cfg.manual);
 
 	if (once) {
+		apply_kbd_config(&kcfg);
 		if (!current) {
 			fprintf(stderr, "autoprofile: uygulanacak profil yok (%s)\n", path);
 			return 1;
@@ -1688,11 +1826,25 @@ static int cmd_autoprofile(int argc, char **argv)
 		if (current) auto_apply_profile(current, &curve_inited, &curve_last,
 						&fan_touched);
 	}
+	apply_kbd_config(&kcfg);
 
 	unsigned int ac_tick = 0, curve_tick = 0;
 	while (!auto_stop) {
 		sleep(1);
 		if (auto_stop) break;
+
+		// klavye ayar dosyasi degisti mi? (GUI dogrudan yazar)
+		if (stat(KBD_CONFIG_PATH, &kst) == 0) {
+			if (kst.st_mtime != kbd_mtime || kst.st_size != kbd_size) {
+				kbd_mtime = kst.st_mtime;
+				kbd_size = kst.st_size;
+				parse_kbd_config(KBD_CONFIG_PATH, &kcfg);
+				apply_kbd_config(&kcfg);
+			}
+		} else if (kbd_mtime || kbd_size) {
+			kbd_mtime = 0;
+			kbd_size = 0;
+		}
 
 		// ayar dosyasi degisti mi? (GUI root yardimcisi atomik yazar)
 		have_stat = stat(path, &st) == 0;
@@ -2138,7 +2290,7 @@ static void usage(void)
 		"  sudo monsterctl autoprofile [--interval <sn>] [--check] [--once]\n"
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache\n",
-		"v1.1.2");
+		"v1.1.3");
 }
 
 int main(int argc, char **argv)

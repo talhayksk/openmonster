@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.1.2-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.1.3-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -86,7 +86,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.1.2-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.1.3-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -100,21 +100,21 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.1.2-1_amd64.deb
+sudo apt install ./openmonster_1.1.3-1_amd64.deb
 openmonster
 ```
 
 Debian 12 ve Ubuntu 24.04 üzerinde test edildi. Eski `apt` sürümlerinde:
 
 ```bash
-sudo dpkg -i openmonster_1.1.2-1_amd64.deb
+sudo dpkg -i openmonster_1.1.3-1_amd64.deb
 sudo apt -f install
 ```
 
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.1.2-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.1.3-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -124,8 +124,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.1.2-portable-x86_64.tar.gz
-cd openmonster-1.1.2-portable
+tar -xzf openmonster-1.1.3-portable-x86_64.tar.gz
+cd openmonster-1.1.3-portable
 sudo ./install.sh
 openmonster
 ```
@@ -290,9 +290,11 @@ monsterctl helper                     # GUI root yardımcısı (doğrudan kullan
   (`0x07C6` bit2) + `SPLIT_TABLES` (`0x07C5` bit7) bayrakları ile etkinleşir.
   Hız yazımı Tuxedo sürücüsüyle aynı: tablo girişi + doğrudan `0x1804` / `0x1809`.
 - **Batarya şarj limiti:** EC `0x07B9`, 7-bit yüzde + bit7 "reached".
-- **Klavye RGB:** `uniwill:multicolor:kbd_backlight` sysfs; kanallar
-  `multi_max_intensity` aralığına otomatik ölçeklenir. Animasyonlar GUI
-  zamanlayıcısıyla sürülür.
+- **Klavye RGB:** Tercihen `rgb:kbd_backlight` (`tuxedo_keyboard`), yoksa
+  `uniwill:multicolor:kbd_backlight` sysfs; kanallar `multi_max_intensity`
+  aralığına otomatik ölçeklenir. `kbd.conf` sayesinde renk/parlaklık açılışta
+  geri yüklenir; udev kuralı `video` grubuna yazma izni verir. Animasyonlar
+  GUI zamanlayıcısıyla sürülür.
 - **PL1/PL2/PL4:** `/sys/class/powercap/intel-rapl:0`.
 - **CPU performans:** `cpufreq/policy*` altında `scaling_governor`,
   `energy_performance_preference`, `scaling_max_freq`; çekirdekler

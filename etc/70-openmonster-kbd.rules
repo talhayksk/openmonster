@@ -1,0 +1,9 @@
+# OpenMonster: klavye arka isigi LED'ine video grubuna yazma izni ver.
+# Boylece tray/klavye islemleri root sifresi istemeden calisir.
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="rgb:kbd_backlight", \
+  RUN+="/bin/chgrp video /sys%p/brightness /sys%p/multi_intensity", \
+  RUN+="/bin/chmod 664 /sys%p/brightness /sys%p/multi_intensity"
+
+ACTION=="add|change", SUBSYSTEM=="leds", KERNEL=="uniwill:multicolor:kbd_backlight", \
+  RUN+="/bin/chgrp video /sys%p/brightness /sys%p/multi_intensity", \
+  RUN+="/bin/chmod 664 /sys%p/brightness /sys%p/multi_intensity"

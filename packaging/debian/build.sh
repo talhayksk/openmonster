@@ -5,7 +5,7 @@ set -euo pipefail
 
 SRC="${SRC:-/src}"
 OUT="${OUT:-/out}"
-VERSION="${VERSION:-1.1.2}"
+VERSION="${VERSION:-1.1.3}"
 REL="${REL:-1}"
 ARCH="${ARCH:-amd64}"
 
@@ -78,12 +78,21 @@ EOF
 cat > "$PKG/DEBIAN/conffiles" <<'EOF'
 /etc/modprobe.d/monster-ctrl.conf
 /etc/modules-load.d/monster-ctrl.load
+/etc/openmonster/kbd.conf
 EOF
 
 cat > "$PKG/DEBIAN/postinst" <<'EOF'
 #!/bin/sh
 set -e
 
+if [ -f /etc/openmonster/kbd.conf ]; then
+    chgrp video /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+    chmod 0664 /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=leds >/dev/null 2>&1 || true
+fi
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl disable --now monster-ctrl-fanprofile.service >/dev/null 2>&1 || true

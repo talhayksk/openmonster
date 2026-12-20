@@ -19,6 +19,15 @@ fi
 echo "==> OpenMonster dosyalari / altina kopyalaniyor"
 cp -a payload/. /
 
+if [ -f /etc/openmonster/kbd.conf ]; then
+    chgrp video /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+    chmod 0664 /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+fi
+if command -v udevadm >/dev/null 2>&1; then
+    udevadm control --reload-rules >/dev/null 2>&1 || true
+    udevadm trigger --subsystem-match=leds >/dev/null 2>&1 || true
+fi
+
 if command -v systemctl >/dev/null 2>&1; then
     systemctl daemon-reload >/dev/null 2>&1 || true
     systemctl disable --now monster-ctrl-fanprofile.service >/dev/null 2>&1 || true

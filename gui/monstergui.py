@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.1.2 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.1.3 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -21,7 +21,7 @@ import tempfile
 import tarfile
 
 from PyQt6.QtCore import (
-    Qt, QTimer, QProcess, QProcessEnvironment, QRectF, QSize, QUrl,
+    Qt, QTimer, QProcess, QProcessEnvironment, QRectF, QSize, QUrl, QLockFile,
 )
 from PyQt6.QtGui import (
     QFont, QColor, QPainter, QPen, QIcon, QPixmap, QAction, QDesktopServices,
@@ -49,7 +49,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.1.2"
+APP_VERSION = "1.1.3"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -66,6 +66,11 @@ HWMON_DIR = "/sys/class/hwmon"
 BAT = "/sys/class/power_supply/BAT0"
 RAPL = "/sys/class/powercap/intel-rapl:0"
 BACKLIGHT_DIR = "/sys/class/backlight"
+KBD_CONFIG_FILE = "/etc/openmonster/kbd.conf"
+KBD_LED_DIRS = (
+    "/sys/class/leds/rgb:kbd_backlight",
+    "/sys/class/leds/uniwill:multicolor:kbd_backlight",
+)
 CPUFREQ_DIR = "/sys/devices/system/cpu/cpufreq"
 CPU_SYS_DIR = "/sys/devices/system/cpu"
 V4L2_CTL = shutil.which("v4l2-ctl")
@@ -704,6 +709,72 @@ def load_last_settings(settings):
 
 def save_settings(data):
     return save_json(SETTINGS_FILE, data)
+
+
+# ---------- klavye RGB (dogrudan sysfs; udev ile video grubu yazabilir) ----------
+def kbd_led_dir():
+    for d in KBD_LED_DIRS:
+        if os.path.exists(os.path.join(d, "brightness")):
+            return d
+    return None
+
+
+def load_kbd_settings(settings):
+    raw = settings.get("kbd") if isinstance(settings, dict) else None
+    if not isinstance(raw, dict):
+        raw = {}
+    color = raw.get("color")
+    if not isinstance(color, (list, tuple)) or len(color) != 3:
+        color = [255, 255, 255]
+    color = [_safe_int(x, 0, 255) for x in color]
+    return {
+        "brightness": _safe_int(raw.get("brightness", 100), 0, 100, 100),
+        "color": color,
+    }
+
+
+def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
+    """LED sysfs'e dogrudan yaz. Basariliysa True dondurur."""
+    d = kbd_led_dir()
+    if not d:
+        return False
+    try:
+        if color is not None:
+            r, g, b = (max(0, min(255, int(x))) for x in color)
+            mx = (255, 255, 255)
+            raw = rread(os.path.join(d, "multi_max_intensity"))
+            if raw:
+                try:
+                    vals = [int(x) for x in raw.split()]
+                    if len(vals) == 3 and all(v > 0 for v in vals):
+                        mx = tuple(vals)
+                except ValueError:
+                    pass
+            sr, sg, sb = r * mx[0] // 255, g * mx[1] // 255, b * mx[2] // 255
+            if r > 0 and sr == 0:
+                sr = 1
+            if g > 0 and sg == 0:
+                sg = 1
+            if b > 0 and sb == 0:
+                sb = 1
+            with open(os.path.join(d, "multi_intensity"), "w", encoding="ascii") as f:
+                f.write(f"{sr} {sg} {sb}")
+        maxb = _safe_int(rread(os.path.join(d, "max_brightness")) or 4, 1, 4096, 4)
+        if pct is not None:
+            pct = max(0, min(100, int(pct)))
+            bri = maxb * pct // 100
+            if pct > 0 and bri < 1:
+                bri = 1
+            with open(os.path.join(d, "brightness"), "w", encoding="ascii") as f:
+                f.write(str(bri))
+        elif color is not None and turn_on_if_off:
+            cur = _safe_int(rread(os.path.join(d, "brightness")) or 0, 0, 4096, 0)
+            if cur == 0:
+                with open(os.path.join(d, "brightness"), "w", encoding="ascii") as f:
+                    f.write(str(maxb))
+        return True
+    except OSError:
+        return False
 
 
 def parse_version(value):
@@ -1623,6 +1694,8 @@ class Main(QMainWindow):
         self.profiles = load_profiles()
         self.settings = load_settings()
         self.last_settings = load_last_settings(self.settings)
+        self.kbd = load_kbd_settings(self.settings)
+        self._kbd_warned = False
         self._net = QNetworkAccessManager(self)
         self._update_reply = None
         self._download_reply = None
@@ -1737,8 +1810,9 @@ class Main(QMainWindow):
         self._auto_timer.setInterval(5000)
         self._auto_timer.timeout.connect(self._auto_profile_check)
         self._auto_timer.start(5000)
-        # Webcam ayarları GUI açılışında da uygulanır (root servisi olmasa bile).
+        # Webcam ve klavye ayarları GUI açılışında da uygulanır (root servisi olmasa bile).
         QTimer.singleShot(1800, self._webcam_apply_saved)
+        QTimer.singleShot(500, self._kbd_apply_saved)
         # Açılışta sessiz güncelleme kontrolü (varsayılan açık).
         if self.settings.get("auto_update_check", True):
             QTimer.singleShot(4200, lambda: self._update_check(silent=True))
@@ -1834,9 +1908,9 @@ class Main(QMainWindow):
             act = km.addAction(self._color_icon(QColor(*rgb)), name)
             act.triggered.connect(
                 lambda _=False, r=rgb[0], g=rgb[1], b=rgb[2], nm=name:
-                self.run_root(["kbd", "color", r, g, b], f"Klavye {nm}"))
+                self.set_kbd_color(r, g, b, nm, tray=True))
         km.addSeparator()
-        km.addAction("Kapat", lambda: self.run_root(["kbd", "off"], "Klavye kapalı"))
+        km.addAction("Kapat", lambda: self.set_kbd_brightness(0, tray=True))
 
         am = m.addMenu("Klavye animasyonu")
         labels = ("Gökkuşağı", "Nefes", "Kalp atışı", "Ateş", "Renk geçişi", "Çakar")
@@ -2029,6 +2103,80 @@ class Main(QMainWindow):
         if not save_settings(self.settings):
             self.toast("Ayarlar dosyası yazılamadı", ok=False)
         self.sync_autoprofile()
+
+    # ---------- klavye kalıcı ayarları ----------
+    def _persist_kbd(self):
+        self.settings["kbd"] = {
+            "brightness": int(self.kbd.get("brightness", 100)),
+            "color": list(self.kbd.get("color", [255, 255, 255])),
+        }
+        save_settings(self.settings)
+        r, g, b = self.kbd.get("color", [255, 255, 255])
+        text = (
+            "# OpenMonster klavye ayarlari (video grubu yazabilir)\n"
+            f"kbd_brightness={int(self.kbd.get('brightness', 100))}\n"
+            f"kbd_color_r={int(r)}\n"
+            f"kbd_color_g={int(g)}\n"
+            f"kbd_color_b={int(b)}\n"
+        )
+        try:
+            with open(KBD_CONFIG_FILE, "w", encoding="utf-8") as f:
+                f.write(text)
+        except OSError as exc:
+            self.log(f"Klavye ayar dosyası yazılamadı ({KBD_CONFIG_FILE}): {exc}")
+
+    def _kbd_apply_saved(self):
+        kbd_apply_direct(color=tuple(self.kbd.get("color", [255, 255, 255])),
+                         pct=int(self.kbd.get("brightness", 100)))
+
+    def _kbd_root_fallback(self, args, extra_args, title):
+        self.run_root(args, title)
+        if extra_args:
+            self.run_root(extra_args, title)
+
+    def set_kbd_color(self, r, g, b, name=None, tray=False):
+        r, g, b = (max(0, min(255, int(x))) for x in (r, g, b))
+        pct = int(self.kbd.get("brightness", 100))
+        if pct <= 0:
+            pct = 100
+        self.kbd["color"] = [r, g, b]
+        self.kbd["brightness"] = pct
+        if hasattr(self, "kb_slider"):
+            self.kb_slider.blockSignals(True)
+            self.kb_slider.setValue(pct)
+            self.kb_slider.blockSignals(False)
+        if hasattr(self, "kb_val"):
+            self.kb_val.setText(f"%{pct}")
+        self._persist_kbd()
+        title = f"Klavye {name}" if name else "Klavye rengi"
+        if kbd_apply_direct(color=(r, g, b), pct=pct):
+            self._kbd_warned = False
+            self.log(f"[{title}] R={r} G={g} B={b} (%{pct})")
+            if tray:
+                self.toast(f"✓ {title}", ok=True)
+        else:
+            self.log(f"{title}: doğrudan LED yazılamadı, root yardımcısı deneniyor.")
+            self._kbd_root_fallback(["kbd", "color", r, g, b], ["kbd", pct], title)
+
+    def set_kbd_brightness(self, pct, name=None, tray=False):
+        pct = max(0, min(100, int(pct)))
+        self.kbd["brightness"] = pct
+        if hasattr(self, "kb_slider"):
+            self.kb_slider.blockSignals(True)
+            self.kb_slider.setValue(pct)
+            self.kb_slider.blockSignals(False)
+        if hasattr(self, "kb_val"):
+            self.kb_val.setText(f"%{pct}")
+        self._persist_kbd()
+        title = name or "Klavye parlaklık"
+        if kbd_apply_direct(pct=pct):
+            self._kbd_warned = False
+            self.log(f"[{title}] %{pct}")
+            if tray:
+                self.toast(f"✓ {title}", ok=True)
+        else:
+            self.log(f"{title}: doğrudan LED yazılamadı, root yardımcısı deneniyor.")
+            self._kbd_root_fallback(["kbd", pct], None, title)
 
     def _display_apply(self):
         pct = self.display_slider.value()
@@ -2356,8 +2504,9 @@ class Main(QMainWindow):
         kl.addWidget(make_title("KLAVYE IŞIĞI"))
         self.kb_slider = QSlider(Qt.Orientation.Horizontal)
         self.kb_slider.setRange(0, 100)
-        self.kb_slider.setValue(75)
-        self.kb_val = QLabel("%75")
+        _kb_init = int(self.kbd.get("brightness", 100))
+        self.kb_slider.setValue(_kb_init)
+        self.kb_val = QLabel(f"%{_kb_init}")
         self.kb_val.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.kb_slider.valueChanged.connect(lambda v: self.kb_val.setText(f"%{v}"))
         kl.addWidget(self.kb_slider)
@@ -2384,7 +2533,7 @@ class Main(QMainWindow):
                 f" border: 2px solid #1e2736; }}"
                 f"QPushButton:hover {{ border-color: #ffffff; }}")
             b_.clicked.connect(lambda _=False, r=r, g=g, b=b, nm=name:
-                               self._cmd(["kbd", "color", r, g, b], f"Klavye {nm}"))
+                               self.set_kbd_color(r, g, b, nm))
             colors.addWidget(b_)
         colors.addStretch()
         kl.addLayout(colors)
@@ -2398,7 +2547,7 @@ class Main(QMainWindow):
         krow.addStretch()
         off = QPushButton("Kapat")
         off.setObjectName("ghost")
-        off.clicked.connect(lambda: self._cmd(["kbd", "off"], "Klavye kapalı"))
+        off.clicked.connect(lambda: self.set_kbd_brightness(0))
         krow.addWidget(off)
         kl.addLayout(krow)
         arow = QHBoxLayout()
@@ -4199,10 +4348,8 @@ class Main(QMainWindow):
         if self._anim_timer:
             self._anim_timer.stop()
             self._anim_timer = None
-        if not self.helper.active:
-            self._pending_anim = (mode, label)
-            self.log("Animasyon root bağlantısı kurulunca başlayacak.")
-            self.run_root(["kbd", "status"], "Root bağlantısı")
+        if not kbd_led_dir():
+            self.log("Klavye LED cihazı bulunamadı.")
             return
         self._anim_mode = mode
         self._anim_t0 = time.monotonic()
@@ -4218,43 +4365,46 @@ class Main(QMainWindow):
             self.log("Klavye animasyonu durdu.")
 
     def _anim_tick(self):
-        if not self.helper.active:
-            self._stop_anim()
-            return
         m = self._anim_mode
         t = time.monotonic() - self._anim_t0
+        color = None
+        pct = None
         if m == "rainbow":
             self._anim_hue = (self._anim_hue + 9) % 360
             c = QColor.fromHsv(self._anim_hue, 255, 255)
-            self.helper.send(["kbd", "color", c.red(), c.green(), c.blue()])
+            color = (c.red(), c.green(), c.blue())
         elif m == "breathe":
             v = int((math.sin(t * 2.2) + 1) * 50)
-            self.helper.send(["kbd", max(5, min(100, v))])
+            pct = max(5, min(100, v))
         elif m == "heartbeat":
             ph = t % 1.1
             b1 = math.exp(-((ph - 0.10) * 14) ** 2)
             b2 = math.exp(-((ph - 0.32) * 14) ** 2) * 0.7
-            self.helper.send(["kbd", max(5, int(8 + 92 * max(b1, b2)))])
+            pct = max(5, int(8 + 92 * max(b1, b2)))
         elif m == "fire":
             c = QColor.fromHsv(random.randint(5, 38), 255, random.randint(150, 255))
-            self.helper.send(["kbd", "color", c.red(), c.green(), c.blue()])
+            color = (c.red(), c.green(), c.blue())
         elif m == "fade":
             k = (math.sin(t * 1.4) + 1) / 2
             c1, c2 = QColor("#00e5ff"), QColor("#c026d3")
-            c = QColor(int(c1.red() * (1 - k) + c2.red() * k),
-                       int(c1.green() * (1 - k) + c2.green() * k),
-                       int(c1.blue() * (1 - k) + c2.blue() * k))
-            self.helper.send(["kbd", "color", c.red(), c.green(), c.blue()])
+            color = (int(c1.red() * (1 - k) + c2.red() * k),
+                     int(c1.green() * (1 - k) + c2.green() * k),
+                     int(c1.blue() * (1 - k) + c2.blue() * k))
         else:  # strobe
-            self.helper.send(["kbd", 100 if (t % 0.5) < 0.25 else 0])
+            pct = 100 if (t % 0.5) < 0.25 else 0
+        if not kbd_apply_direct(color=color, pct=pct):
+            self._stop_anim()
+            if not self._kbd_warned:
+                self._kbd_warned = True
+                self.log("Klavye LED'e yazılamadı (izin yok).")
 
     def kb_apply(self):
-        self._cmd(["kbd", self.kb_slider.value()], "Klavye parlaklık")
+        self.set_kbd_brightness(self.kb_slider.value(), "Klavye parlaklık")
 
     def pick_color(self):
         c = QColorDialog.getColor(QColor(C_ACCENT), self, "Klavye rengi seç")
         if c.isValid():
-            self._cmd(["kbd", "color", c.red(), c.green(), c.blue()], "Klavye renk")
+            self.set_kbd_color(c.red(), c.green(), c.blue(), "renk")
 
     def log(self, text):
         self.logview.appendPlainText(text)
@@ -4465,11 +4615,20 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     app.setQuitOnLastWindowClosed(False)
+    lock = QLockFile(os.path.join(tempfile.gettempdir(),
+                                  f"openmonster-{os.getuid()}.lock"))
+    if not lock.tryLock(100):
+        QMessageBox.information(
+            None, APP_NAME,
+            "OpenMonster zaten çalışıyor. Sistem tepsisindeki simgeyi kullanın.")
+        return
     hidden = "--tray" in sys.argv or "--minimized" in sys.argv
     win = Main(start_hidden=hidden)
     if not hidden or not win.tray.isVisible():
         win.show()
-    sys.exit(app.exec())
+    rc = app.exec()
+    lock.unlock()
+    sys.exit(rc)
 
 
 if __name__ == "__main__":

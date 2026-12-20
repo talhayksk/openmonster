@@ -1,6 +1,13 @@
 post_install() {
   gtk-update-icon-cache -q -t -f /usr/share/icons/hicolor 2>/dev/null || true
   update-desktop-database -q 2>/dev/null || true
+  install -d -m 0755 /etc/openmonster
+  if [ -f /etc/openmonster/kbd.conf ]; then
+    chgrp video /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+    chmod 0664 /etc/openmonster/kbd.conf >/dev/null 2>&1 || true
+  fi
+  udevadm control --reload-rules >/dev/null 2>&1 || true
+  udevadm trigger --subsystem-match=leds >/dev/null 2>&1 || true
   systemctl daemon-reload >/dev/null 2>&1 || true
   systemctl disable --now monster-ctrl-fanprofile.service >/dev/null 2>&1 || true
   systemctl enable --now monster-ctrl-profile.service >/dev/null 2>&1 || true
