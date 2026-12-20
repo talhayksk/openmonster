@@ -25,6 +25,8 @@ rm -f /etc/modules-load.d/monster-ctrl.load
 rm -f /etc/systemd/system/monster-ctrl-profile.service
 rm -f /etc/systemd/system/monster-ctrl-fanprofile.service
 rm -f /etc/udev/rules.d/70-openmonster-kbd.rules
+rm -f /usr/lib/systemd/system-sleep/50-openmonster
+rm -f /etc/logrotate.d/openmonster
 rm -f /etc/openmonster/kbd.conf
 
 if command -v udevadm >/dev/null 2>&1; then

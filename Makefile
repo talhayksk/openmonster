@@ -38,6 +38,8 @@ install: $(TARGET)
 	install -Dm0644 etc/monster-ctrl-fanprofile.service $(DESTDIR)/etc/systemd/system/monster-ctrl-fanprofile.service
 	install -Dm0644 etc/monster-ctrl-profile.service $(DESTDIR)/etc/systemd/system/monster-ctrl-profile.service
 	install -Dm0644 etc/70-openmonster-kbd.rules $(DESTDIR)/etc/udev/rules.d/70-openmonster-kbd.rules
+	install -Dm0755 etc/50-openmonster-sleep $(DESTDIR)/usr/lib/systemd/system-sleep/50-openmonster
+	install -Dm0644 etc/monster-metrics.logrotate $(DESTDIR)/etc/logrotate.d/openmonster
 	install -d $(DESTDIR)/etc/openmonster
 	test -f $(DESTDIR)/etc/openmonster/kbd.conf || install -Dm0664 etc/kbd.conf $(DESTDIR)/etc/openmonster/kbd.conf
 	-chgrp video $(DESTDIR)/etc/openmonster/kbd.conf 2>/dev/null || true
@@ -59,6 +61,8 @@ uninstall:
 	rm -f $(DESTDIR)/etc/systemd/system/monster-ctrl-fanprofile.service
 	rm -f $(DESTDIR)/etc/systemd/system/monster-ctrl-profile.service
 	rm -f $(DESTDIR)/etc/udev/rules.d/70-openmonster-kbd.rules
+	rm -f $(DESTDIR)/usr/lib/systemd/system-sleep/50-openmonster
+	rm -f $(DESTDIR)/etc/logrotate.d/openmonster
 	rm -f $(DESTDIR)/etc/openmonster/kbd.conf
 	@echo "Servisleri kapatmak icin: sudo systemctl disable --now monster-ctrl-profile monster-ctrl-fanprofile"
 

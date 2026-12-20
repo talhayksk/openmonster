@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.1.3 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.2.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -19,6 +19,7 @@ import subprocess
 import sys
 import tempfile
 import tarfile
+import shlex
 
 from PyQt6.QtCore import (
     Qt, QTimer, QProcess, QProcessEnvironment, QRectF, QSize, QUrl, QLockFile,
@@ -49,7 +50,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.1.3"
+APP_VERSION = "1.2.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -635,7 +636,7 @@ def load_profiles():
                          if d.get("name") == name and d.get("builtin")), None)
         base = base or {}
         bind = [x for x in ((p["bind"] if "bind" in p else base.get("bind")) or [])
-                if x in ("ac", "bat")]
+                if x in ("ac", "bat", "game")]
         fan_mode = p.get("fan_mode") if p.get("fan_mode") in ("manual", "curve") else "manual"
         try:
             pl4 = max(0, min(100, int(p.get("pl4", base.get("pl4", 0)))))
@@ -731,6 +732,31 @@ def load_kbd_settings(settings):
         "brightness": _safe_int(raw.get("brightness", 100), 0, 100, 100),
         "color": color,
     }
+
+
+ANIM_MODES = ("rainbow", "breathe", "heartbeat", "fire", "fade", "strobe")
+ANIM_LABELS = ("Gökkuşağı", "Nefes", "Kalp atışı", "Ateş", "Renk geçişi", "Çakar")
+GAME_PROCESS_NAMES = ("gamescope", "wine64", "wine", "wine-preloader",
+                      "wine64-preloader", "proton")
+
+
+def game_running_py():
+    try:
+        for entry in os.listdir("/proc"):
+            if not entry.isdigit():
+                continue
+            try:
+                with open(f"/proc/{entry}/comm", encoding="utf-8",
+                          errors="ignore") as fh:
+                    comm = fh.read().strip()
+            except OSError:
+                continue
+            for name in GAME_PROCESS_NAMES:
+                if comm == name or (len(name) > 15 and comm.startswith(name[:15])):
+                    return True
+    except OSError:
+        pass
+    return False
 
 
 def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
@@ -985,10 +1011,15 @@ class ProfileDialog(QDialog):
         bl.setContentsMargins(0, 0, 0, 0)
         self.bind_ac = QCheckBox("AC takılıyken")
         self.bind_bat = QCheckBox("Pilde")
+        self.bind_game = QCheckBox("Oyun çalışırken")
         self.bind_ac.setChecked("ac" in (prof.get("bind") or []))
         self.bind_bat.setChecked("bat" in (prof.get("bind") or []))
+        self.bind_game.setChecked("game" in (prof.get("bind") or []))
+        self.bind_game.setToolTip(
+            "Wine/Proton/gamescope gibi bir oyun süreci algılandığında uygulanır.")
         bl.addWidget(self.bind_ac)
         bl.addWidget(self.bind_bat)
+        bl.addWidget(self.bind_game)
         bl.addStretch()
         gf.addRow("Otomatik uygula", bindbox)
 
@@ -1042,8 +1073,9 @@ class ProfileDialog(QDialog):
         self.cores.setValue(int(prof.get("cores", 0)))
         gf.addRow("Çekirdek sayısı", self.cores)
 
-        note = QLabel("AC/pil için işaretlenen profiller, güç kaynağı değiştiğinde "
-                      "otomatik uygulanır. Aynı kaynak için ilk eşleşen profil kazanır.")
+        note = QLabel("AC/pil/oyun için işaretlenen profiller otomatik uygulanır. "
+                      "Oyun profili, oyun süreci algılandığında AC/pil profilinin "
+                      "önüne geçer. Aynı kaynak için ilk eşleşen profil kazanır.")
         note.setObjectName("muted")
         note.setWordWrap(True)
         gf.addRow(note)
@@ -1110,6 +1142,8 @@ class ProfileDialog(QDialog):
             bind.append("ac")
         if self.bind_bat.isChecked():
             bind.append("bat")
+        if self.bind_game.isChecked():
+            bind.append("game")
         return {
             "name": self.name.text().strip(),
             "fan_mode": self.fan_mode.currentData() or "manual",
@@ -1696,6 +1730,11 @@ class Main(QMainWindow):
         self.last_settings = load_last_settings(self.settings)
         self.kbd = load_kbd_settings(self.settings)
         self._kbd_warned = False
+        self.kbd_animation = str(self.settings.get("animation") or "")
+        if self.kbd_animation not in ANIM_MODES:
+            self.kbd_animation = ""
+        self._last_profile_key = None
+        self.tray_summary_action = None
         self._net = QNetworkAccessManager(self)
         self._update_reply = None
         self._download_reply = None
@@ -1892,9 +1931,38 @@ class Main(QMainWindow):
         pm.fill(QColor(color))
         return QIcon(pm)
 
+    def _update_tray_summary(self):
+        if not getattr(self, "tray_summary_action", None):
+            return
+        c = self._last_cpu_temp
+        if c is None:
+            c = coretemp_max()
+        fans = []
+        hw = uniwill_hwmon()
+        if hw:
+            for i in (1, 2):
+                v = rread(os.path.join(hw, f"fan{i}_input"))
+                if v and v.isdigit():
+                    fans.append(int(v))
+        cap = rread(BAT + "/capacity")
+        parts = []
+        if c is not None:
+            parts.append(f"CPU {c:.0f}°C")
+        if fans:
+            parts.append(f"Fan {sum(fans) // len(fans)} rpm")
+        if cap:
+            parts.append(f"Batarya %{cap}")
+        text = "  ·  ".join(parts) if parts else "OpenMonster"
+        self.tray_summary_action.setText(text)
+        if getattr(self, "tray", None):
+            self.tray.setToolTip(f"{APP_NAME} — {text}")
+
     def _rebuild_tray_menu(self):
         m = self.tray_menu
         m.clear()
+        self.tray_summary_action = m.addAction("OpenMonster")
+        self.tray_summary_action.setEnabled(False)
+        m.addSeparator()
         m.addAction("Kontrol merkezini aç", self.show_window)
         m.addAction("Root bağlantısını kur / yenile", self.helper.start_job)
         m.addSeparator()
@@ -1919,7 +1987,7 @@ class Main(QMainWindow):
             act.triggered.connect(lambda _=False, md=mode, lb=label:
                                   self._start_anim(md, lb))
         am.addSeparator()
-        am.addAction("Durdur", self._stop_anim)
+        am.addAction("Durdur", lambda: self._stop_anim())
 
         fm = m.addMenu("Fan profili")
         for prof in self.profiles:
@@ -2055,7 +2123,7 @@ class Main(QMainWindow):
             last["name"] = self.last_settings.get("name") or "Son ayarlar"
             self._append_autoprofile(lines, "last", last)
 
-        for source in ("ac", "bat"):
+        for source in ("ac", "bat", "game"):
             prof = next((p for p in self.profiles
                          if source in (p.get("bind") or [])), None)
             if prof:
@@ -2126,8 +2194,21 @@ class Main(QMainWindow):
             self.log(f"Klavye ayar dosyası yazılamadı ({KBD_CONFIG_FILE}): {exc}")
 
     def _kbd_apply_saved(self):
+        if self.kbd_animation in ANIM_MODES:
+            self._start_anim(self.kbd_animation,
+                             ANIM_LABELS[ANIM_MODES.index(self.kbd_animation)],
+                             persist=False)
+            return
         kbd_apply_direct(color=tuple(self.kbd.get("color", [255, 255, 255])),
                          pct=int(self.kbd.get("brightness", 100)))
+
+    def _set_saved_animation(self, mode):
+        self.kbd_animation = mode if mode in ANIM_MODES else ""
+        if self.kbd_animation:
+            self.settings["animation"] = self.kbd_animation
+        else:
+            self.settings.pop("animation", None)
+        save_settings(self.settings)
 
     def _kbd_root_fallback(self, args, extra_args, title):
         self.run_root(args, title)
@@ -2135,6 +2216,9 @@ class Main(QMainWindow):
             self.run_root(extra_args, title)
 
     def set_kbd_color(self, r, g, b, name=None, tray=False):
+        if self._anim_timer:
+            self._stop_anim(quiet=True)
+        self._set_saved_animation("")
         r, g, b = (max(0, min(255, int(x))) for x in (r, g, b))
         pct = int(self.kbd.get("brightness", 100))
         if pct <= 0:
@@ -2159,6 +2243,9 @@ class Main(QMainWindow):
             self._kbd_root_fallback(["kbd", "color", r, g, b], ["kbd", pct], title)
 
     def set_kbd_brightness(self, pct, name=None, tray=False):
+        if self._anim_timer:
+            self._stop_anim(quiet=True)
+        self._set_saved_animation("")
         pct = max(0, min(100, int(pct)))
         self.kbd["brightness"] = pct
         if hasattr(self, "kb_slider"):
@@ -2206,7 +2293,7 @@ class Main(QMainWindow):
 
     def quit_app(self):
         self._quitting = True
-        self._stop_anim()
+        self._stop_anim(clear_saved=False)
         self._webcam_stop_preview()
         try:
             if self.helper.state() != QProcess.ProcessState.NotRunning:
@@ -2571,7 +2658,7 @@ class Main(QMainWindow):
         stop = QPushButton("Durdur")
         stop.setObjectName("segS")
         stop.setCursor(Qt.CursorShape.PointingHandCursor)
-        stop.clicked.connect(self._stop_anim)
+        stop.clicked.connect(lambda: self._stop_anim())
         abrow.addWidget(stop)
         kl.addLayout(abrow)
         grid.addWidget(kb, 0, 1)
@@ -3220,8 +3307,66 @@ class Main(QMainWindow):
         l.addLayout(top)
 
         l.addWidget(self._webcam_card())
+
+        diag = Card()
+        dl = QVBoxLayout(diag)
+        dl.setContentsMargins(18, 16, 18, 16)
+        dl.setSpacing(8)
+        dl.addWidget(make_title("TANILAMA VE ÇAKIŞMA"))
+        dl.addWidget(self._hint(
+            "Klavye LED'i, modüller, acpi_call, servis ve TUXEDO Control Center "
+            "çakışmasını kontrol eder. Ayrıntılar Günlük sayfasına yazılır."))
+        drow = QHBoxLayout()
+        drow.setSpacing(10)
+        dbtn = QPushButton("Tanılama çalıştır")
+        dbtn.setObjectName("primary")
+        dbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+        dbtn.clicked.connect(self.run_doctor)
+        drow.addWidget(dbtn)
+        tccbtn = QPushButton("TCC çakışmasını kapat")
+        tccbtn.setObjectName("ghost")
+        tccbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+        tccbtn.clicked.connect(self.disable_tcc)
+        drow.addWidget(tccbtn)
+        drow.addStretch()
+        dl.addLayout(drow)
+        l.addWidget(diag)
         l.addStretch()
         return self._wrap_scroll(page)
+
+    def run_doctor(self):
+        self.run_root(["doctor"], None, cb=self._doctor_done)
+
+    def _doctor_done(self, lines):
+        self.log("[Tanılama]\n" + ("\n".join(lines[-80:]) if lines else "çıktı yok"))
+        bad = [ln for ln in lines if "[UYARI]" in ln or "[HATA]" in ln]
+        if bad:
+            self.toast("Tanılama: uyarı/sorun var (Günlük sayfasına bak)", ok=False)
+        else:
+            self.toast("Tanılama: sistem hazır")
+
+    def disable_tcc(self):
+        path = os.path.expanduser("~/.config/autostart/tuxedo-control-center-tray.desktop")
+        try:
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(
+                    "[Desktop Entry]\nType=Application\n"
+                    "Name=TUXEDO Control Center (disabled)\n"
+                    "Exec=/opt/tuxedo-control-center/tuxedo-control-center --tray\n"
+                    "Hidden=true\nX-GNOME-Autostart-enabled=false\n")
+        except OSError as exc:
+            self.log(f"TCC autostart kapatılamadı: {exc}")
+        try:
+            subprocess.run(
+                ["pkill", "-u", str(os.getuid()), "-f",
+                 "^/opt/tuxedo-control-center/tuxedo-control-center"],
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False)
+        except OSError:
+            pass
+        self.run_root(["tcc", "off"], None,
+                      cb=lambda lines: self.log("[TCC]\n" + "\n".join(lines or [])))
+        self.toast("TUXEDO Control Center kapatılıyor")
 
     # ---------- Temizlik ----------
     def _page_cleanup(self):
@@ -3330,6 +3475,24 @@ class Main(QMainWindow):
             qrow.addWidget(btn)
         qrow.addStretch()
         ql.addLayout(qrow)
+        qrow2 = QHBoxLayout()
+        qrow2.setSpacing(10)
+        for label, args, confirm in (
+                ("Yetim paketler (önizleme)", ["cleanup", "orphans"], None),
+                ("Yetimleri kaldır", ["cleanup", "orphans", "--remove"],
+                 "Tüm yetim paketler kaldırılacak. Devam edilsin mi?"),
+                ("Flatpak unused", ["cleanup", "flatpak"], None),
+                ("Docker prune", ["cleanup", "docker"],
+                 "Kullanılmayan Docker imaj/önbellekleri temizlenecek. Devam edilsin mi?")):
+            btn = QPushButton(label)
+            btn.setObjectName("ghost")
+            btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            btn.clicked.connect(
+                lambda _=False, a=list(args), t=label, c=confirm:
+                self.cleanup_confirm_or_run(a, t, c))
+            qrow2.addWidget(btn)
+        qrow2.addStretch()
+        ql.addLayout(qrow2)
         l.addWidget(quick)
 
         l.addWidget(self._hint("İpucu: Temizlik sırasında oyun/uygulama kapanmaz; sadece "
@@ -3360,6 +3523,16 @@ class Main(QMainWindow):
             self.clean_last.setText(time.strftime("%H:%M"))
 
     ROOT_CLEAN = {"pkg": "pkgcache", "journal": "journal", "syscache": "syscache"}
+
+    def cleanup_confirm_or_run(self, args, title, confirm=None):
+        if confirm:
+            ans = QMessageBox.question(
+                self, "Onay", confirm,
+                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+                QMessageBox.StandardButton.No)
+            if ans != QMessageBox.StandardButton.Yes:
+                return
+        self.run_root(args, title)
 
     def run_cleanup(self, keys=None):
         if keys is None:
@@ -3853,7 +4026,12 @@ class Main(QMainWindow):
         else:
             self._update_fail("Bu dosya türü otomatik kurulamıyor.")
             return
-        self._run_update_proc(["pkexec"] + cmd)
+        backup = ("mkdir -p /var/backups/openmonster && "
+                  "b=/var/backups/openmonster/$(date +%Y%m%d-%H%M%S) && "
+                  "mkdir -p \"$b\" && cp -a /etc/openmonster/. \"$b\"/ 2>/dev/null || true")
+        cmd_str = backup + "; " + " ".join(shlex.quote(str(x)) for x in cmd)
+        self.log("Güncelleme öncesi ayarlar /var/backups/openmonster altına yedeklenecek.")
+        self._run_update_proc(["pkexec", "/bin/bash", "-c", cmd_str])
 
     def _update_install_portable(self, path):
         try:
@@ -4187,14 +4365,20 @@ class Main(QMainWindow):
         if online is None:
             return
         source = "ac" if online else "bat"
-        if source == self._last_source:
+        game = game_running_py()
+        key = (source, game)
+        if key == self._last_profile_key:
             return
+        self._last_profile_key = key
         self._last_source = source
-        for prof in self.profiles:
-            if source in (prof.get("bind") or []):
-                self.log(f"Otomatik profil: {prof['name']} ({source.upper()})")
-                self.apply_profile(prof, manual=False)
-                break
+        order = ("game", source) if game else (source,)
+        for bind in order:
+            for prof in self.profiles:
+                if bind in (prof.get("bind") or []):
+                    tag = "OYUN" if bind == "game" else bind.upper()
+                    self.log(f"Otomatik profil: {prof['name']} ({tag})")
+                    self.apply_profile(prof, manual=False)
+                    return
 
     def apply_power_limits(self):
         pl1 = self.pl1_spin.value()
@@ -4344,10 +4528,12 @@ class Main(QMainWindow):
         idx = max(0, min(self.anim_combo.currentIndex(), len(self.ANIM_MODES) - 1))
         self._start_anim(self.ANIM_MODES[idx])
 
-    def _start_anim(self, mode, label=None):
+    def _start_anim(self, mode, label=None, persist=True):
         if self._anim_timer:
             self._anim_timer.stop()
             self._anim_timer = None
+        if mode not in ANIM_MODES:
+            return
         if not kbd_led_dir():
             self.log("Klavye LED cihazı bulunamadı.")
             return
@@ -4356,13 +4542,19 @@ class Main(QMainWindow):
         self._anim_timer = QTimer(self)
         self._anim_timer.timeout.connect(self._anim_tick)
         self._anim_timer.start(100)
-        self.log(f"Klavye animasyonu: {label or self.anim_combo.currentText()}")
+        if persist:
+            self._set_saved_animation(mode)
+        shown = label or ANIM_LABELS[ANIM_MODES.index(mode)]
+        self.log(f"Klavye animasyonu: {shown}")
 
-    def _stop_anim(self):
+    def _stop_anim(self, clear_saved=True, quiet=False):
         if self._anim_timer:
             self._anim_timer.stop()
             self._anim_timer = None
-            self.log("Klavye animasyonu durdu.")
+            if not quiet:
+                self.log("Klavye animasyonu durdu.")
+        if clear_saved:
+            self._set_saved_animation("")
 
     def _anim_tick(self):
         m = self._anim_mode
@@ -4393,7 +4585,7 @@ class Main(QMainWindow):
         else:  # strobe
             pct = 100 if (t % 0.5) < 0.25 else 0
         if not kbd_apply_direct(color=color, pct=pct):
-            self._stop_anim()
+            self._stop_anim(clear_saved=False)
             if not self._kbd_warned:
                 self._kbd_warned = True
                 self.log("Klavye LED'e yazılamadı (izin yok).")
@@ -4497,6 +4689,7 @@ class Main(QMainWindow):
 
     def refresh(self):
         self._read_thermal()
+        self._update_tray_summary()
         # Pencere tepsideyken agir okumalari (nvidia-smi, disk vb.) durdur.
         if (getattr(self, "_stats_ready", False) and not self.isVisible()
                 and getattr(self, "tray", None) and self.tray.isVisible()):

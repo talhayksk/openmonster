@@ -5,7 +5,7 @@ set -euo pipefail
 
 SRC="${SRC:-/src}"
 OUT="${OUT:-/out}"
-VERSION="${VERSION:-1.1.3}"
+VERSION="${VERSION:-1.2.0}"
 REL="${REL:-1}"
 ARCH="${ARCH:-amd64}"
 
@@ -79,6 +79,7 @@ cat > "$PKG/DEBIAN/conffiles" <<'EOF'
 /etc/modprobe.d/monster-ctrl.conf
 /etc/modules-load.d/monster-ctrl.load
 /etc/openmonster/kbd.conf
+/etc/logrotate.d/openmonster
 EOF
 
 cat > "$PKG/DEBIAN/postinst" <<'EOF'

@@ -18,6 +18,8 @@
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <termios.h>
+#include <time.h>
 #include <linux/input.h>
 
 #define ACPI_CALL_PATH   "/proc/acpi/call"
@@ -68,6 +70,8 @@
 
 #define FAN_SAFETY_TEMP      70
 #define FAN_SAFETY_MIN_PCT   40
+
+static int ac_online_c(void);
 
 // ---------- yardimcilar ----------
 static void trim(char *s)
@@ -151,6 +155,18 @@ static int kbd_write_brightness_pct(int pct, int *out_bri, int *out_max)
 	if (led_write("brightness", v) != 0) return -1;
 	if (out_bri) *out_bri = bri;
 	if (out_max) *out_max = maxb;
+	return 0;
+}
+
+static int kbd_conf_write(int brightness, int r, int g, int b)
+{
+	FILE *f = fopen(KBD_CONFIG_PATH, "w");
+	if (!f) return -1;
+	fprintf(f,
+		"# OpenMonster klavye ayarlari (video grubu yazabilir)\n"
+		"kbd_brightness=%d\nkbd_color_r=%d\nkbd_color_g=%d\nkbd_color_b=%d\n",
+		brightness, r, g, b);
+	fclose(f);
 	return 0;
 }
 
@@ -300,6 +316,50 @@ static int cmd_status(void)
 		       supp, !!((supp >> 5) & 1), !!((supp >> 4) & 1));
 
 	printf("=====================================================\n");
+	return 0;
+}
+
+static int cmd_status_json(void)
+{
+	float cpu_t = temp_sys("temp1_input");
+	float gpu_t = temp_sys("temp2_input");
+	uint8_t cpu_ec = 0, gpu_ec = 0;
+	int ec_ok = ec_read_raw(EC_CPU_TEMP, &cpu_ec) == 0 &&
+		    ec_read_raw(EC_GPU_TEMP, &gpu_ec) == 0;
+	char bstat[64] = "", bcap[32] = "";
+	read_sys(BAT_PATH "/status", bstat, sizeof(bstat));
+	read_sys(BAT_PATH "/capacity", bcap, sizeof(bcap));
+	int limited = 0; unsigned charge = 0;
+	uint8_t cv = 0;
+	int has_charge = ec_read_raw(EC_CHARGE_CTRL, &cv) == 0;
+	if (has_charge) {
+		limited = (cv & 0x7F) ? 1 : 0;
+		charge = cv & 0x7F;
+	}
+	char kmax[32] = "", kbri[32] = "", kcol[96] = "";
+	int kbd_max = 0, kbd_bri = 0;
+	if (led_read("max_brightness", kmax, sizeof(kmax)) == 0) {
+		kbd_max = atoi(kmax);
+		if (led_read("brightness", kbri, sizeof(kbri)) == 0) kbd_bri = atoi(kbri);
+	}
+	if (led_read("multi_intensity", kcol, sizeof(kcol)) != 0) kcol[0] = '\0';
+	printf("{\"cpu_temp\":%.1f,\"gpu_temp\":%.1f,"
+	       "\"cpu_ec\":%u,\"gpu_ec\":%u,\"ec_ok\":%s,"
+	       "\"fan1_rpm\":%.0f,\"fan2_rpm\":%.0f,"
+	       "\"fan1_duty\":%u,\"fan2_duty\":%u,"
+	       "\"battery_status\":\"%s\",\"battery_capacity\":%d,"
+	       "\"charge_limit\":%d,\"charge_limit_reached\":%s,"
+	       "\"ac_online\":%d,"
+	       "\"kbd_brightness\":%d,\"kbd_max\":%d,\"kbd_color\":\"%s\","
+	       "\"kbd_led\":\"%s\"}\n",
+	       cpu_t, gpu_t, ec_ok ? cpu_ec : 0, ec_ok ? gpu_ec : 0,
+	       ec_ok ? "true" : "false",
+	       fan_rpm_sys(1), fan_rpm_sys(2), pwm_sys(1), pwm_sys(2),
+	       bstat, bcap[0] ? atoi(bcap) : -1,
+	       limited ? (int)charge : 0,
+	       (has_charge && (cv & 0x80)) ? "true" : "false",
+	       ac_online_c(),
+	       kbd_bri, kbd_max, kcol, kbd_led_base());
 	return 0;
 }
 
@@ -595,6 +655,12 @@ static int cmd_kbd(int argc, char **argv)
 		if (led_read("brightness", buf, sizeof(buf)) == 0) bri = atoi(buf);
 		if (led_read("multi_intensity", buf, sizeof(buf)) == 0)
 			snprintf(col, sizeof(col), "%s", buf);
+		if (argc >= 3 && strcmp(argv[2], "--json") == 0) {
+			printf("{\"brightness\":%d,\"max_brightness\":%d,"
+			       "\"percent\":%d,\"color\":\"%s\",\"led\":\"%s\"}\n",
+			       bri, maxb, bri * 100 / maxb, col, led);
+			return 0;
+		}
 		printf("Klavye RGB: parlaklik %d/%d (%d%%) | Renk (R G B): %s [%s]\n",
 		       bri, maxb, bri * 100 / maxb, col, led);
 		return 0;
@@ -1105,17 +1171,47 @@ static int cmd_power(int argc, char **argv)
 
 static int cmd_monitor(int argc, char **argv)
 {
-	int interval = 2;
-	if (argc >= 2) interval = atoi(argv[1]);
+	int interval = 2, json = 0, once = 0;
+	for (int i = 1; i < argc; i++) {
+		if (strcmp(argv[i], "--json") == 0) json = 1;
+		else if (strcmp(argv[i], "--once") == 0) once = 1;
+		else if (atoi(argv[i]) > 0) interval = atoi(argv[i]);
+	}
 	if (interval < 1) interval = 1;
-	printf("monsterctl monitor: Ctrl+C ile cik (interval=%ds)\n", interval);
+	if (!json)
+		printf("monsterctl monitor: Ctrl+C ile cik (interval=%ds)\n", interval);
 	while (1) {
 		float c = temp_sys("temp1_input");
 		float g = temp_sys("temp2_input");
 		unsigned int d1 = pwm_sys(1), d2 = pwm_sys(2);
-		printf("CPU %5.1fC | GPU %5.1fC | Fan1 %5.0frpm (duty %3u) | Fan2 %5.0frpm (duty %3u)\r",
-		       c, g, fan_rpm_sys(1), d1, fan_rpm_sys(2), d2);
-		fflush(stdout);
+		float f1 = fan_rpm_sys(1), f2 = fan_rpm_sys(2);
+		if (json) {
+			char bcap[32] = "";
+			read_sys(BAT_PATH "/capacity", bcap, sizeof(bcap));
+			int cap = bcap[0] ? atoi(bcap) : -1;
+			char kb[32] = "", kc[96] = "";
+			int kbi = 0, kmax = 0;
+			if (led_read("max_brightness", kb, sizeof(kb)) == 0) {
+				kmax = atoi(kb);
+				if (led_read("brightness", kb, sizeof(kb)) == 0) kbi = atoi(kb);
+			}
+			if (led_read("multi_intensity", kc, sizeof(kc)) != 0) kc[0] = '\0';
+			printf("{\"cpu_temp\":%.1f,\"gpu_temp\":%.1f,"
+			       "\"fan1_rpm\":%.0f,\"fan2_rpm\":%.0f,"
+			       "\"fan1_duty\":%u,\"fan2_duty\":%u,"
+			       "\"battery\":%d,\"ac_online\":%d,"
+			       "\"kbd_brightness\":%d,\"kbd_max\":%d,"
+			       "\"kbd_color\":\"%s\"}\n",
+			       c, g, f1, f2, d1, d2, cap, ac_online_c(),
+			       kbi, kmax, kc);
+			fflush(stdout);
+			if (once) break;
+		} else {
+			printf("CPU %5.1fC | GPU %5.1fC | Fan1 %5.0frpm (duty %3u) | Fan2 %5.0frpm (duty %3u)\r",
+			       c, g, f1, d1, f2, d2);
+			fflush(stdout);
+			if (once) { printf("\n"); break; }
+		}
 		sleep((unsigned int)interval);
 	}
 	return 0;
@@ -1290,7 +1386,8 @@ typedef struct {
 typedef struct {
 	int enabled;            // AC/pil otomasyonu acik mi
 	int manual;             // son elle yapilan ayar, kaynak profilini gecersiz kilar
-	auto_profile_t last, ac, bat;
+	auto_profile_t last, ac, bat, game;
+	char game_process[256];
 	int web_enabled;
 	char web_device[64];
 	int web_has_brightness, web_brightness;
@@ -1449,6 +1546,10 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 			auto_profile_key(&c->ac, key + 3, val);
 		} else if (strncmp(key, "bat_", 4) == 0) {
 			auto_profile_key(&c->bat, key + 4, val);
+		} else if (strcmp(key, "game_process") == 0) {
+			auto_copy_str(c->game_process, sizeof(c->game_process), val);
+		} else if (strncmp(key, "game_", 5) == 0) {
+			auto_profile_key(&c->game, key + 5, val);
 		} else if (strncmp(key, "webcam_", 7) == 0) {
 			auto_webcam_key(c, key, val);
 		}
@@ -1540,10 +1641,46 @@ static int auto_profile_present(const auto_profile_t *p)
 	       p->max_freq || p->cores;
 }
 
-static auto_profile_t *auto_pick_profile(auto_config_t *c, int ac, int manual)
+static int game_running(const char *extra_csv)
+{
+	char list[512];
+	snprintf(list, sizeof(list), "%s%s%s",
+	         extra_csv && *extra_csv ? extra_csv : "",
+	         extra_csv && *extra_csv ? "," : "",
+	         "gamescope,wine64,wine,wine-preloader,wine64-preloader,proton");
+	char *names[32];
+	int n = 0;
+	for (char *t = strtok(list, ","); t && n < 32; t = strtok(NULL, ",")) {
+		trim(t);
+		if (*t) names[n++] = t;
+	}
+	if (n == 0) return 0;
+	DIR *d = opendir("/proc");
+	if (!d) return 0;
+	struct dirent *de;
+	int found = 0;
+	while ((de = readdir(d)) && !found) {
+		if (de->d_name[0] < '0' || de->d_name[0] > '9') continue;
+		char p[512], comm[64] = "";
+		snprintf(p, sizeof(p), "/proc/%.64s/comm", de->d_name);
+		if (read_sys(p, comm, sizeof(comm)) != 0) continue;
+		for (int i = 0; i < n; i++) {
+			if (strcmp(comm, names[i]) == 0 ||
+			    (strlen(names[i]) > 15 && strncmp(comm, names[i], 15) == 0)) {
+				found = 1;
+				break;
+			}
+		}
+	}
+	closedir(d);
+	return found;
+}
+
+static auto_profile_t *auto_pick_profile(auto_config_t *c, int ac, int manual, int game)
 {
 	if (!c->enabled) return NULL;
 	if (manual && auto_profile_present(&c->last)) return &c->last;
+	if (game && auto_profile_present(&c->game)) return &c->game;
 	auto_profile_t *src = ac ? &c->ac : &c->bat;
 	if (auto_profile_present(src)) return src;
 	if (auto_profile_present(&c->last)) return &c->last;
@@ -1715,6 +1852,8 @@ static void auto_print_config(const auto_config_t *c)
 	auto_print_profile("last", &c->last);
 	auto_print_profile("ac", &c->ac);
 	auto_print_profile("bat", &c->bat);
+	auto_print_profile("game", &c->game);
+	if (c->game_process[0]) printf("  game_process='%s'\n", c->game_process);
 	printf("  webcam: enabled=%d device='%s' brightness=%s%d contrast=%s%d "
 	       "saturation=%s%d gamma=%s%d sharpness=%s%d wb_auto=%s%d wb_temp=%s%d "
 	       "exposure_auto=%s%d exposure_time=%s%d\n",
@@ -1737,6 +1876,34 @@ static void auto_signal(int sig)
 {
 	if (sig == SIGHUP) auto_reload = 1;
 	else auto_stop = 1;
+}
+
+static void metrics_log(void)
+{
+	const char *path = "/var/log/openmonster-metrics.csv";
+	struct stat st;
+	int fresh = stat(path, &st) != 0 || st.st_size == 0;
+	FILE *f = fopen(path, "a");
+	if (!f) return;
+	if (fresh)
+		fprintf(f, "timestamp,cpu_temp,gpu_temp,fan1_rpm,fan2_rpm,"
+		           "fan1_duty,fan2_duty,battery_pct,ac_online,"
+		           "kbd_brightness,kbd_max\n");
+	time_t t = time(NULL);
+	struct tm tmv;
+	localtime_r(&t, &tmv);
+	char ts[32];
+	strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+	char bcap[32] = "", kb[32] = "", km[32] = "";
+	read_sys(BAT_PATH "/capacity", bcap, sizeof(bcap));
+	int kbi = 0, kma = 0;
+	if (led_read("max_brightness", km, sizeof(km)) == 0) kma = atoi(km);
+	if (led_read("brightness", kb, sizeof(kb)) == 0) kbi = atoi(kb);
+	fprintf(f, "%s,%.1f,%.1f,%.0f,%.0f,%u,%u,%d,%d,%d,%d\n",
+	        ts, temp_sys("temp1_input"), temp_sys("temp2_input"),
+	        fan_rpm_sys(1), fan_rpm_sys(2), pwm_sys(1), pwm_sys(2),
+	        bcap[0] ? atoi(bcap) : -1, ac_online_c(), kbi, kma);
+	fclose(f);
 }
 
 static int cmd_autoprofile(int argc, char **argv)
@@ -1798,8 +1965,9 @@ static int cmd_autoprofile(int argc, char **argv)
 
 	int source = ac_online_c();
 	if (source < 0) source = 0;
+	int game_on = game_running(cfg.game_process);
 	int curve_inited = 0, curve_last = -1, fan_touched = 0;
-	auto_profile_t *current = auto_pick_profile(&cfg, source == 1, cfg.manual);
+	auto_profile_t *current = auto_pick_profile(&cfg, source == 1, cfg.manual, game_on);
 
 	if (once) {
 		apply_kbd_config(&kcfg);
@@ -1829,9 +1997,15 @@ static int cmd_autoprofile(int argc, char **argv)
 	apply_kbd_config(&kcfg);
 
 	unsigned int ac_tick = 0, curve_tick = 0;
+	time_t metrics_last = 0;
 	while (!auto_stop) {
 		sleep(1);
 		if (auto_stop) break;
+
+		if (time(NULL) - metrics_last >= 30) {
+			metrics_last = time(NULL);
+			metrics_log();
+		}
 
 		// klavye ayar dosyasi degisti mi? (GUI dogrudan yazar)
 		if (stat(KBD_CONFIG_PATH, &kst) == 0) {
@@ -1868,7 +2042,8 @@ static int cmd_autoprofile(int argc, char **argv)
 				       cfg.enabled, cfg.manual);
 				fflush(stdout);
 				apply_webcam(&cfg);
-				current = auto_pick_profile(&cfg, source == 1, cfg.manual);
+				game_on = game_running(cfg.game_process);
+				current = auto_pick_profile(&cfg, source == 1, cfg.manual, game_on);
 				if (current) {
 					curve_inited = 0;
 					curve_last = -1;
@@ -1893,12 +2068,18 @@ static int cmd_autoprofile(int argc, char **argv)
 		ac_tick++;
 		if (ac_tick % 2 == 0) {
 			int now = ac_online_c();
-			if (now >= 0 && now != source) {
-				source = now;
-				printf("autoprofile: kaynak %s -> profil seciliyor\n",
-				       source == 1 ? "AC" : "pil");
+			int now_game = game_running(cfg.game_process);
+			int ac_changed = (now >= 0 && now != source);
+			int game_changed = (now_game != game_on);
+			if (ac_changed || game_changed) {
+				if (ac_changed) source = now;
+				if (game_changed) game_on = now_game;
+				printf("autoprofile: kaynak %s%s%s -> profil seciliyor\n",
+				       source == 1 ? "AC" : "pil",
+				       game_changed ? (game_on ? " +oyun" : " (oyun bitti)") : "",
+				       "");
 				fflush(stdout);
-				current = auto_pick_profile(&cfg, source == 1, 0);
+				current = auto_pick_profile(&cfg, source == 1, 0, game_on);
 				curve_inited = 0;
 				curve_last = -1;
 				if (current) {
@@ -2107,8 +2288,323 @@ static int cmd_cleanup(int argc, char **argv)
 		                "-mindepth 1 -maxdepth 1 -exec rm -rf {} + 2>&1");
 		return (rc == 0 || rc == -1) ? 0 : 1;
 	}
+	if (strcmp(argv[1], "orphans") == 0) {
+		if (argc > 2 && strcmp(argv[2], "--remove") == 0) {
+			printf("Yetim paketler kaldiriliyor (pacman -Rns)...\n");
+			int rc = system("pkgs=$(pacman -Qdtq 2>/dev/null); "
+			                "if [ -n \"$pkgs\" ]; then pacman -Rns --noconfirm $pkgs; "
+			                "else echo 'Yetim paket yok.'; fi");
+			return (rc == 0 || rc == -1) ? 0 : 1;
+		}
+		printf("Yetim paketler (kaldirmak icin: monsterctl cleanup orphans --remove):\n");
+		int rc = system("pacman -Qdtq 2>/dev/null || true");
+		return (rc == 0 || rc == -1) ? 0 : 1;
+	}
+	if (strcmp(argv[1], "flatpak") == 0) {
+		printf("Kullanilmayan Flatpak calisma alanlari temizleniyor...\n");
+		int rc = system("if command -v flatpak >/dev/null 2>&1; then "
+		                "flatpak uninstall --unused -y 2>&1; "
+		                "else echo 'Flatpak bulunamadi.'; fi");
+		return (rc == 0 || rc == -1) ? 0 : 1;
+	}
+	if (strcmp(argv[1], "docker") == 0) {
+		printf("Kullanilmayan Docker imaj/onbellekleri temizleniyor "
+		       "(volume'lara dokunulmaz)...\n");
+		int rc = system("if command -v docker >/dev/null 2>&1; then "
+		                "docker system prune -af 2>&1; "
+		                "else echo 'Docker bulunamadi.'; fi");
+		return (rc == 0 || rc == -1) ? 0 : 1;
+	}
 	fprintf(stderr, "bilinmeyen cleanup alt komutu: %s\n", argv[1]);
 	return 2;
+}
+
+// ---------- tani / TCC / kisayol / TUI ----------
+static int cmd_doctor(int argc, char **argv)
+{
+	int json = (argc >= 2 && strcmp(argv[1], "--json") == 0);
+	const char *led = kbd_led_base();
+	char mbuf[32] = "", bbuf[32] = "", cbuf[96] = "";
+	int led_ok = led_read("max_brightness", mbuf, sizeof(mbuf)) == 0;
+	int maxb = led_ok ? atoi(mbuf) : 0;
+	int bri = 0;
+	if (led_read("brightness", bbuf, sizeof(bbuf)) == 0) bri = atoi(bbuf);
+	if (led_read("multi_intensity", cbuf, sizeof(cbuf)) != 0) cbuf[0] = '\0';
+	char wpath[256];
+	snprintf(wpath, sizeof(wpath), "%s/brightness", led);
+	int led_write_ok = access(wpath, W_OK) == 0;
+	int acpi_path = access(ACPI_CALL_PATH, F_OK) == 0;
+	int mod_acpi = access("/sys/module/acpi_call", F_OK) == 0;
+	int mod_uniwill = access("/sys/module/uniwill_laptop", F_OK) == 0;
+	int mod_tuxkb = access("/sys/module/tuxedo_keyboard", F_OK) == 0;
+	int mod_nvidia = access("/sys/module/nvidia", F_OK) == 0;
+	int svc_active = system("systemctl is-active --quiet monster-ctrl-profile.service") == 0;
+	int svc_enabled = system("systemctl is-enabled --quiet monster-ctrl-profile.service") == 0;
+	int kbd_r = access(KBD_CONFIG_PATH, R_OK) == 0;
+	int kbd_w = access(KBD_CONFIG_PATH, W_OK) == 0;
+	int tcc_active = system("systemctl is-active --quiet tccd.service") == 0;
+	int tcc_enabled = system("systemctl is-enabled --quiet tccd.service") == 0;
+	const char *home = getenv("HOME");
+	char user_tray[512] = "";
+	int user_tray_hidden = 0;
+	if (home) {
+		snprintf(user_tray, sizeof(user_tray),
+		         "%s/.config/autostart/tuxedo-control-center-tray.desktop", home);
+		FILE *f = fopen(user_tray, "r");
+		if (f) {
+			char line[256];
+			while (fgets(line, sizeof(line), f)) {
+				if (strstr(line, "Hidden=true") || strstr(line, "X-GNOME-Autostart-enabled=false")) {
+					user_tray_hidden = 1;
+					break;
+				}
+			}
+			fclose(f);
+		}
+	}
+	int sys_tray = access("/etc/xdg/autostart/tuxedo-control-center-tray.desktop", F_OK) == 0;
+	int tcc_conflict = (tcc_active || tcc_enabled) ||
+	                   (sys_tray && !user_tray_hidden);
+	int fails = 0;
+	if (!led_ok) fails++;
+	if (!acpi_path) fails++;
+	if (!svc_active) fails++;
+	if (!json) {
+		printf("OpenMonster tanilama (v1.2.0)\n");
+		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
+		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
+		printf("[%s] LED yazma izni: %s\n",
+		       led_write_ok ? "OK" : "UYARI",
+		       led_write_ok ? "acik (video grubu / udev kurali)" : "yok (root veya udev kurali gerekli)");
+		printf("[%s] acpi_call: yol=%s modul=%s\n",
+		       (acpi_path && mod_acpi) ? "OK" : "HATA",
+		       acpi_path ? "var" : "yok", mod_acpi ? "yuklu" : "yok");
+		printf("[%s] uniwill-laptop modulu: %s\n",
+		       mod_uniwill ? "OK" : "UYARI", mod_uniwill ? "yuklu" : "yok");
+		printf("[%s] tuxedo_keyboard modulu: %s\n",
+		       mod_tuxkb ? "OK" : "UYARI", mod_tuxkb ? "yuklu" : "yok");
+		printf("[%s] NVIDIA modulu: %s\n",
+		       mod_nvidia ? "OK" : "BILGI", mod_nvidia ? "yuklu" : "yok");
+		printf("[%s] monster-ctrl-profile servisi: aktif=%s enabled=%s\n",
+		       svc_active ? "OK" : "HATA",
+		       svc_active ? "evet" : "hayir", svc_enabled ? "evet" : "hayir");
+		printf("[%s] kbd.conf: okunabilir=%s yazilabilir=%s (%s)\n",
+		       kbd_r ? (kbd_w ? "OK" : "UYARI") : "UYARI",
+		       kbd_r ? "evet" : "hayir", kbd_w ? "evet" : "hayir", KBD_CONFIG_PATH);
+		if (tcc_conflict)
+			printf("[UYARI] TUXEDO Control Center ile cakisma: tccd aktif=%s enabled=%s "
+			       "(kapatmak icin: sudo monsterctl tcc off)\n",
+			       tcc_active ? "evet" : "hayir", tcc_enabled ? "evet" : "hayir");
+		else
+			printf("[OK] TCC cakismasi yok\n");
+		printf("Sonuc: %s\n", fails ? "sorunlar var" : "sistem hazir");
+	} else {
+		printf("{\"ok\":%s,\"led\":\"%s\",\"led_ok\":%s,\"brightness\":%d,"
+		       "\"max_brightness\":%d,\"color\":\"%s\",\"led_writable\":%s,"
+		       "\"acpi_call_path\":%s,\"mod_acpi_call\":%s,"
+		       "\"mod_uniwill_laptop\":%s,\"mod_tuxedo_keyboard\":%s,"
+		       "\"mod_nvidia\":%s,\"service_active\":%s,\"service_enabled\":%s,"
+		       "\"kbd_conf_readable\":%s,\"kbd_conf_writable\":%s,"
+		       "\"tcc_active\":%s,\"tcc_enabled\":%s,\"tcc_conflict\":%s}\n",
+		       fails ? "false" : "true", led, led_ok ? "true" : "false",
+		       bri, maxb, cbuf, led_write_ok ? "true" : "false",
+		       acpi_path ? "true" : "false", mod_acpi ? "true" : "false",
+		       mod_uniwill ? "true" : "false", mod_tuxkb ? "true" : "false",
+		       mod_nvidia ? "true" : "false",
+		       svc_active ? "true" : "false", svc_enabled ? "true" : "false",
+		       kbd_r ? "true" : "false", kbd_w ? "true" : "false",
+		       tcc_active ? "true" : "false", tcc_enabled ? "true" : "false",
+		       tcc_conflict ? "true" : "false");
+	}
+	return fails ? 1 : 0;
+}
+
+static int cmd_tcc(int argc, char **argv)
+{
+	const char *sub = argc >= 2 ? argv[1] : "status";
+	if (strcmp(sub, "status") == 0) {
+		int active = system("systemctl is-active --quiet tccd.service") == 0;
+		int enabled = system("systemctl is-enabled --quiet tccd.service") == 0;
+		int sleep_en = system("systemctl is-enabled --quiet tccd-sleep.service") == 0;
+		int tray = access("/etc/xdg/autostart/tuxedo-control-center-tray.desktop", F_OK) == 0;
+		printf("TUXEDO Control Center: tccd aktif=%s enabled=%s | tccd-sleep enabled=%s | tray autostart=%s\n",
+		       active ? "evet" : "hayir", enabled ? "evet" : "hayir",
+		       sleep_en ? "evet" : "hayir", tray ? "var" : "yok");
+		return 0;
+	}
+	if (strcmp(sub, "off") == 0) {
+		int rc = system("systemctl disable --now tccd.service tccd-sleep.service >/dev/null 2>&1");
+		system("pkill -f '^/opt/tuxedo-control-center/tuxedo-control-center' >/dev/null 2>&1 || true");
+		printf("TUXEDO Control Center servisleri kapatildi (tccd, tccd-sleep).\n");
+		return (rc == 0 || rc == -1) ? 0 : 1;
+	}
+	if (strcmp(sub, "on") == 0) {
+		int rc = system("systemctl enable --now tccd.service >/dev/null 2>&1");
+		printf("tccd.service etkinlestirildi.\n");
+		return (rc == 0 || rc == -1) ? 0 : 1;
+	}
+	fprintf(stderr, "kullanim: monsterctl tcc status|off|on\n");
+	return 2;
+}
+
+static void kbd_conf_load(kbd_config_t *kc)
+{
+	parse_kbd_config(KBD_CONFIG_PATH, kc);
+	if (!kc->has_color) {
+		kc->r = 255; kc->g = 255; kc->b = 255; kc->has_color = 1;
+	}
+	if (!kc->has_brightness) {
+		kc->brightness = 100; kc->has_brightness = 1;
+	}
+}
+
+static int hotkey_kbd_apply(int pct, int apply_color, int r, int g, int b, const char *what)
+{
+	char buf[32];
+	if (apply_color && kbd_write_color(r, g, b) != 0) {
+		fprintf(stderr, "Klavye rengi yazilamadi (%s)\n", kbd_led_base());
+		return 1;
+	}
+	int bri = 0, mx = 0;
+	if (kbd_write_brightness_pct(pct, &bri, &mx) != 0 ||
+	    (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri)) {
+		fprintf(stderr, "Klavye parlakligi yazilamadi (%s)\n", kbd_led_base());
+		return 1;
+	}
+	if (kbd_conf_write(pct, r, g, b) != 0)
+		fprintf(stderr, "Uyari: %s yazilamadi (izin?)\n", KBD_CONFIG_PATH);
+	printf("%s: parlaklik=%d%% (%d/%d), R=%d G=%d B=%d\n", what, pct, bri, mx, r, g, b);
+	return 0;
+}
+
+static int hotkey_kbd_toggle(void)
+{
+	kbd_config_t kc;
+	kbd_conf_load(&kc);
+	char buf[32];
+	int cur = 0;
+	if (led_read("brightness", buf, sizeof(buf)) == 0) cur = atoi(buf);
+	int newpct = cur > 0 ? 0 : (kc.brightness > 0 ? kc.brightness : 100);
+	if (cur > 0)
+		return hotkey_kbd_apply(0, 0, kc.r, kc.g, kc.b, "Klavye kapali");
+	return hotkey_kbd_apply(newpct, 1, kc.r, kc.g, kc.b, "Klavye acik");
+}
+
+static int cmd_hotkey(int argc, char **argv)
+{
+	if (argc < 2) {
+		fprintf(stderr, "kullanim: monsterctl hotkey kbd-toggle|kbd-on|kbd-off|"
+		                "kbd-color <R> <G> <B>|kbd-brightness <0-100>|"
+		                "fan-silent|fan-balanced|fan-performance\n");
+		return 2;
+	}
+	const char *sub = argv[1];
+	kbd_config_t kc;
+	kbd_conf_load(&kc);
+	if (strcmp(sub, "kbd-toggle") == 0) return hotkey_kbd_toggle();
+	if (strcmp(sub, "kbd-on") == 0)
+		return hotkey_kbd_apply(kc.brightness > 0 ? kc.brightness : 100,
+		                        kc.has_color, kc.r, kc.g, kc.b, "Klavye acik");
+	if (strcmp(sub, "kbd-off") == 0)
+		return hotkey_kbd_apply(0, 0, kc.r, kc.g, kc.b, "Klavye kapali");
+	if (strcmp(sub, "kbd-color") == 0) {
+		if (argc < 5) { fprintf(stderr, "kullanim: monsterctl hotkey kbd-color <R> <G> <B>\n"); return 2; }
+		int r = atoi(argv[2]), g = atoi(argv[3]), b = atoi(argv[4]);
+		if (r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255) return 2;
+		int pct = kc.brightness > 0 ? kc.brightness : 100;
+		return hotkey_kbd_apply(pct, 1, r, g, b, "Klavye rengi");
+	}
+	if (strcmp(sub, "kbd-brightness") == 0) {
+		if (argc < 3) { fprintf(stderr, "kullanim: monsterctl hotkey kbd-brightness <0-100>\n"); return 2; }
+		int pct = atoi(argv[2]);
+		if (pct < 0) pct = 0;
+		if (pct > 100) pct = 100;
+		return hotkey_kbd_apply(pct, kc.has_color, kc.r, kc.g, kc.b, "Klavye parlakligi");
+	}
+	if (strcmp(sub, "fan-silent") == 0 || strcmp(sub, "fan-balanced") == 0 ||
+	    strcmp(sub, "fan-performance") == 0) {
+		const char *pct = strcmp(sub, "fan-silent") == 0 ? "35" :
+		                  strcmp(sub, "fan-balanced") == 0 ? "55" : "85";
+		char *av[3] = { (char *)"fan", (char *)pct, NULL };
+		return cmd_fan(2, av);
+	}
+	fprintf(stderr, "bilinmeyen hotkey komutu: %s\n", sub);
+	return 2;
+}
+
+static int tui_key(int timeout_ms)
+{
+	struct pollfd p = { .fd = STDIN_FILENO, .events = POLLIN, .revents = 0 };
+	if (poll(&p, 1, timeout_ms) <= 0) return -1;
+	unsigned char c = 0;
+	if (read(STDIN_FILENO, &c, 1) == 1) return c;
+	return -1;
+}
+
+static void tui_draw(const char *msg)
+{
+	float c = temp_sys("temp1_input");
+	float g = temp_sys("temp2_input");
+	unsigned int d1 = pwm_sys(1), d2 = pwm_sys(2);
+	char bcap[32] = "", bstat[64] = "";
+	read_sys(BAT_PATH "/capacity", bcap, sizeof(bcap));
+	read_sys(BAT_PATH "/status", bstat, sizeof(bstat));
+	char kb[32] = "", km[32] = "", kc[96] = "";
+	int bi = 0, bm = 0;
+	if (led_read("max_brightness", km, sizeof(km)) == 0) bm = atoi(km);
+	if (led_read("brightness", kb, sizeof(kb)) == 0) bi = atoi(kb);
+	if (led_read("multi_intensity", kc, sizeof(kc)) != 0) kc[0] = '\0';
+	int ac = ac_online_c();
+	printf("\033[2J\033[H");
+	printf("  OpenMonster TUI                                          (q: cikis)\n");
+	printf("  ------------------------------------------------------------------\n");
+	printf("  CPU  %5.1f C     GPU  %5.1f C     Guc: %s\n",
+	       c, g, ac == 1 ? "AC" : (ac == 0 ? "Pil" : "?"));
+	printf("  Fan1 %5.0f rpm (%3u%%)   Fan2 %5.0f rpm (%3u%%)\n",
+	       fan_rpm_sys(1), d1 * 100 / 200, fan_rpm_sys(2), d2 * 100 / 200);
+	printf("  Batarya: %s%% %s\n", bcap[0] ? bcap : "-", bstat);
+	printf("  Klavye:  %d/%d (%d%%)  renk: %s\n",
+	       bi, bm, bm > 0 ? bi * 100 / bm : 0, kc[0] ? kc : "-");
+	printf("  ------------------------------------------------------------------\n");
+	printf("  [1] Sessiz %%35   [2] Dengeli %%55   [3] Performans %%85\n");
+	printf("  [k] Klavye ac/kapat\n");
+	printf("  %s\n", msg ? msg : "");
+	fflush(stdout);
+}
+
+static int cmd_tui(void)
+{
+	if (!isatty(STDIN_FILENO)) {
+		fprintf(stderr, "tui: etkilesimli terminal gerekli.\n");
+		return 1;
+	}
+	struct termios oldt, newt;
+	if (tcgetattr(STDIN_FILENO, &oldt) != 0) return 1;
+	newt = oldt;
+	newt.c_lflag &= (tcflag_t)~(ICANON | ECHO | ISIG);
+	newt.c_cc[VMIN] = 0;
+	newt.c_cc[VTIME] = 0;
+	tcsetattr(STDIN_FILENO, TCSANOW, &newt);
+	char msg[128] = "Fan tuslari root yetkisi gerektirebilir.";
+	int rc = 0;
+	for (;;) {
+		tui_draw(msg);
+		int key = tui_key(700);
+		if (key < 0) continue;
+		if (key == 'q' || key == 'Q' || key == 3) break;
+		if (key == '1' || key == '2' || key == '3') {
+			const char *pct = key == '1' ? "35" : (key == '2' ? "55" : "85");
+			char *av[3] = { (char *)"fan", (char *)pct, NULL };
+			int r = cmd_fan(2, av);
+			snprintf(msg, sizeof(msg), r == 0 ? "Fan -> %s%%" : "Fan yazilamadi (root?)", pct);
+		} else if (key == 'k' || key == 'K') {
+			int r = hotkey_kbd_toggle();
+			snprintf(msg, sizeof(msg), r == 0 ? "Klavye durumu degistirildi" : "Klavye yazilamadi");
+		}
+	}
+	tcsetattr(STDIN_FILENO, TCSANOW, &oldt);
+	printf("\n");
+	return rc;
 }
 
 // ---------- root yardimci (GUI icin, M5) ----------
@@ -2192,6 +2688,8 @@ static int helper_handle(char *line){
 	else if (strcmp(tok[0], "cpu") == 0)     rc = cmd_cpu(n, tok);
 	else if (strcmp(tok[0], "sysconfig") == 0) rc = cmd_sysconfig(n, tok);
 	else if (strcmp(tok[0], "cleanup") == 0) rc = cmd_cleanup(n, tok);
+	else if (strcmp(tok[0], "doctor") == 0) rc = cmd_doctor(n, tok);
+	else if (strcmp(tok[0], "tcc") == 0) rc = cmd_tcc(n, tok);
 	else fprintf(stderr, "bilinmeyen komut: %s\n", tok[0]);
 	printf("RC %d\n", rc);
 	fflush(stdout);
@@ -2266,36 +2764,49 @@ static int cmd_helper(void)
 	return 0;
 }
 
-static void usage(void)
+static void usage_to(FILE *out)
 {
-	fprintf(stderr,
+	fprintf(out,
 		"monster-ctl %s\n"
-		"  sudo monsterctl status\n"
+		"  monsterctl status [--json]\n"
+		"  monsterctl doctor [--json]        (tanilama)\n"
+		"  monsterctl tui                    (terminal paneli)\n"
+		"  monsterctl monitor [sn] [--json] [--once]\n"
+		"  monsterctl kbd <0-100|on|off|status [--json]>\n"
+		"  monsterctl kbd color <R> <G> <B>\n"
+		"  monsterctl hotkey kbd-toggle|kbd-on|kbd-off|kbd-color <R G B>|\n"
+		"                    kbd-brightness <0-100>|fan-silent|fan-balanced|fan-performance\n"
+		"  monsterctl tcc status|off|on       (TUXEDO Control Center cakismasi)\n"
 		"  sudo monsterctl fan <0-100> [--fan main|secondary|both]\n"
 		"  sudo monsterctl fan auto | dump\n"
 		"  sudo monsterctl fanprofile [--interval <sn>] [--curve <T:P,...>]\n"
-		"  sudo monsterctl monitor <sn>\n"
 		"  sudo monsterctl battery <10-100|off|status>\n"
-		"  sudo monsterctl kbd <0-100|on|off|status>\n"
-		"  sudo monsterctl kbd color <R> <G> <B>\n"
-		"  sudo monsterctl power status\n"
-		"  sudo monsterctl power stat        (anlik paket gucu)\n"
-		"  sudo monsterctl power pl1 <W> | pl2 <W> | <pl1> <pl2>\n"
-		"  sudo monsterctl power pl4 <W>\n"
+		"  sudo monsterctl power status | stat | pl1 <W> | pl2 <W> | pl4 <W>\n"
 		"  sudo monsterctl display [status|brightness <1-100>]\n"
-		"  sudo monsterctl cpu status\n"
-		"  sudo monsterctl cpu governor <performance|powersave>\n"
-		"  sudo monsterctl cpu epp <default|performance|balance_performance|balance_power|power>\n"
-		"  sudo monsterctl cpu max <20-100> | cores <1-N>\n"
+		"  sudo monsterctl cpu status | governor <..> | epp <..> | max <20-100> | cores <1-N>\n"
 		"  sudo monsterctl autoprofile [--interval <sn>] [--check] [--once]\n"
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
-		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache\n",
-		"v1.1.3");
+		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
+		"                         orphans [--remove] | flatpak | docker\n",
+		"v1.2.0");
+}
+
+static void usage(void)
+{
+	usage_to(stderr);
 }
 
 int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
+	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
+		printf("monster-ctl v1.2.0\n");
+		return 0;
+	}
+	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
+		usage_to(stdout);
+		return 0;
+	}
 
 	// acpi_call yolunu kontrol et
 	if (strcmp(argv[1], "fan") == 0 || strcmp(argv[1], "battery") == 0 ||
@@ -2309,7 +2820,15 @@ int main(int argc, char **argv)
 		fclose(f);
 	}
 
-	if (strcmp(argv[1], "status") == 0)  return cmd_status();
+	if (strcmp(argv[1], "status") == 0) {
+		if (argc >= 3 && strcmp(argv[2], "--json") == 0)
+			return cmd_status_json();
+		return cmd_status();
+	}
+	if (strcmp(argv[1], "doctor") == 0)  return cmd_doctor(argc - 1, argv + 1);
+	if (strcmp(argv[1], "tcc") == 0)     return cmd_tcc(argc - 1, argv + 1);
+	if (strcmp(argv[1], "hotkey") == 0)  return cmd_hotkey(argc - 1, argv + 1);
+	if (strcmp(argv[1], "tui") == 0)     return cmd_tui();
 	if (strcmp(argv[1], "fan") == 0)     return cmd_fan(argc - 1, argv + 1);
 	if (strcmp(argv[1], "fanprofile") == 0) return cmd_fanprofile(argc - 1, argv + 1);
 	if (strcmp(argv[1], "battery") == 0) return cmd_battery(argc - 1, argv + 1);

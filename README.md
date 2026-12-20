@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.1.3-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.2.0-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -51,7 +51,19 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   `SHA256SUMS-linux` ile doğrulanır ve `pkexec` ile kurulur. Kurulumdan sonra
   tek tıkla yeniden başlatabilirsiniz.
 - **Klavye RGB:** Renk seçici + 6 animasyon (gökkuşağı, nefes, kalp atışı,
-  ateş, renk geçişi, çakar).
+  ateş, renk geçişi, çakar). Seçilen animasyon/renk/parlaklık kalıcıdır;
+  uyku/uyanma sonrası yeniden uygulanır.
+- **Tanılama (`monsterctl doctor`):** LED arayüzü/izni, modüller, `acpi_call`,
+  servis ve TUXEDO Control Center çakışmasını raporlar; GUI’de “Tanılama
+  çalıştır” ve “TCC çakışmasını kapat” düğmeleri vardır.
+- **JSON CLI & TUI:** `monsterctl status --json`, `monitor --json`,
+  `kbd status --json`; etkileşimli terminal paneli `monsterctl tui`.
+- **Kısayol komutları:** `monsterctl hotkey kbd-toggle|kbd-color …|fan-silent|
+  fan-balanced|fan-performance` (KDE global kısayollarına atanabilir).
+- **Akıllı oyun profili:** Profil “Oyun çalışırken” olarak bağlanabilir;
+  `gamescope`/`wine`/`proton` süreçleri algılanınca otomatik uygulanır.
+- **Metrik günlüğü:** Servis 30 saniyede bir `/var/log/openmonster-metrics.csv`
+  dosyasına sıcaklık/fan/batarya kaydı yazar (logrotate ile döndürülür).
 - **Batarya:** Şarj limiti (%10–100 veya kapalı) ve hazır profiller:
   Tam / Dengeli %90 / Sabit %80.
 - **CPU güç limitleri:** intel-rapl üzerinden PL1/PL2/PL4.
@@ -86,7 +98,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.1.3-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.2.0-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -100,21 +112,21 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.1.3-1_amd64.deb
+sudo apt install ./openmonster_1.2.0-1_amd64.deb
 openmonster
 ```
 
 Debian 12 ve Ubuntu 24.04 üzerinde test edildi. Eski `apt` sürümlerinde:
 
 ```bash
-sudo dpkg -i openmonster_1.1.3-1_amd64.deb
+sudo dpkg -i openmonster_1.2.0-1_amd64.deb
 sudo apt -f install
 ```
 
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.1.3-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.2.0-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -124,8 +136,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.1.3-portable-x86_64.tar.gz
-cd openmonster-1.1.3-portable
+tar -xzf openmonster-1.2.0-portable-x86_64.tar.gz
+cd openmonster-1.2.0-portable
 sudo ./install.sh
 openmonster
 ```
@@ -344,7 +356,9 @@ otomatik derleyip release'e ekler. Manuel çalıştırma için GitHub Actions
 - [x] M5: Sistem tepsisi, arka plan, özel fan profilleri, paketleme
 - [x] M6: Profil 2.0 (fan eğrisi editörü, AC/pil otomasyonu, CPU/ekran denetimi)
 - [x] M7: Kalıcı profil daemon'u ve webcam ayarları
-- [ ] M8: TUI panel ve değişken WIN kısayolları
+- [x] M8: TUI panel ve kısayol komutları (`hotkey`)
+- [x] M9: Tanılama, JSON CLI, animasyon kalıcılığı, suspend/resume,
+  oyun profili, tray özeti, metrik günlüğü, genişletilmiş temizlik ve CI testleri
 
 ## Lisans
 

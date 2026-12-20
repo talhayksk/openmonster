@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.1.3
+Version:        1.2.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -83,11 +83,21 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %config(noreplace) /etc/modprobe.d/monster-ctrl.conf
 %config(noreplace) /etc/modules-load.d/monster-ctrl.load
 %config(noreplace) /etc/openmonster/kbd.conf
+%config(noreplace) /etc/logrotate.d/openmonster
 /etc/udev/rules.d/70-openmonster-kbd.rules
+/usr/lib/systemd/system-sleep/50-openmonster
 %{_unitdir}/monster-ctrl-fanprofile.service
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sun Dec 20 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.0-1
+- Add monsterctl doctor diagnostics, JSON output for status/monitor/kbd,
+  interactive TUI, hotkey commands and TCC conflict management.
+- Persist keyboard animations, reapply settings after suspend/resume,
+  log metrics CSV, add game process profile binding.
+- Tray live summary, enhanced cleanup (orphans/flatpak/docker), update
+  configuration backups and CI smoke tests.
+
 * Sun Dec 20 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.1.3-1
 - Fix keyboard RGB on Monster/Tongfang laptops: use the working
   rgb:kbd_backlight LED (tuxedo_keyboard) with uniwill fallback and verify

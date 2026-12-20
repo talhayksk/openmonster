@@ -17,6 +17,11 @@ if [ ! -d payload ]; then
 fi
 
 echo "==> OpenMonster dosyalari / altina kopyalaniyor"
+if [ -d /etc/openmonster ]; then
+    BACKUP_DIR="/var/backups/openmonster/$(date +%Y%m%d-%H%M%S)"
+    mkdir -p "$BACKUP_DIR" && cp -a /etc/openmonster/. "$BACKUP_DIR"/ 2>/dev/null || true
+    echo "    Ayarlar yedeklendi: $BACKUP_DIR"
+fi
 cp -a payload/. /
 
 if [ -f /etc/openmonster/kbd.conf ]; then

@@ -1,0 +1,63 @@
+#!/usr/bin/env bash
+# OpenMonster hizli duman testleri (donanim gerektirmeyen kontroller).
+set -euo pipefail
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT"
+
+echo "==> C derleme"
+make clean >/dev/null 2>&1 || true
+make >/dev/null
+
+echo "==> Python sozdizimi"
+python3 -m py_compile gui/monstergui.py
+
+echo "==> surum"
+ver="$(./monsterctl --version | head -1)"
+echo "  $ver"
+echo "$ver" | grep -q 'v1\.2\.0'
+
+echo "==> yardim"
+./monsterctl --help >/dev/null 2>&1 || true
+
+echo "==> doctor --json (donanim yoksa da gecerli JSON)"
+doc="$(./monsterctl doctor --json 2>/dev/null || true)"
+if ! printf '%s' "$doc" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert "ok" in d and "led" in d and "service_active" in d and "tcc_conflict" in d
+'; then
+    echo "doctor JSON gecersiz" >&2
+    exit 1
+fi
+
+echo "==> monitor --json --once"
+mon="$(./monsterctl monitor --json --once 2>/dev/null || true)"
+if [ -n "$mon" ]; then
+    printf '%s\n' "$mon" | python3 -c '
+import json, sys
+for line in sys.stdin:
+    line = line.strip()
+    if line:
+        d = json.loads(line)
+        assert "cpu_temp" in d and "battery" in d
+'
+fi
+
+echo "==> Python yardimci fonksiyonlar (PyQt6 olmadan AST/parse kontrolu)"
+python3 - <<'PY'
+import ast
+src = open("gui/monstergui.py", encoding="utf-8").read()
+tree = ast.parse(src)
+names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
+             "game_running_py", "run_doctor", "disable_tcc"):
+    assert want in names, f"eksik fonksiyon: {want}"
+print("  GUI fonksiyonlari mevcut")
+PY
+
+echo "==> paketleme dosyalari"
+test -f etc/70-openmonster-kbd.rules
+test -f etc/50-openmonster-sleep
+test -f etc/kbd.conf
+test -f packaging/rpm/openmonster.spec
+echo "Smoke testler tamam."

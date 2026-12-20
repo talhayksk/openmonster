@@ -1,0 +1,9 @@
+#!/bin/sh
+# OpenMonster uyku/uyanma sonrasi ayarlari yeniden uygula.
+# systemd-sleep tarafindan $1=pre|post ve $2=suspend|hibernate... ile cagrilir.
+if [ "$1" = "post" ]; then
+    if [ -x /usr/bin/monsterctl ]; then
+        /usr/bin/monsterctl autoprofile --once >/dev/null 2>&1 || true
+    fi
+fi
+exit 0
