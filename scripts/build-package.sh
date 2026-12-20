@@ -38,7 +38,8 @@ echo "==> makepkg"
 ( cd "$WORK" && makepkg -f --nodeps --noconfirm )
 
 mkdir -p "$OUT"
-PKG="$(find "$WORK" -maxdepth 1 -name '*.pkg.tar.zst' -print -quit)"
+PKG="$(find "$WORK" -maxdepth 1 -type f -name "$NAME-$REL-*.pkg.tar.zst" \
+    ! -name '*-debug-*' -print -quit)"
 if [ -z "$PKG" ]; then
     echo "HATA: paket uretilmedi" >&2
     exit 1

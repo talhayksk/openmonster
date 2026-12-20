@@ -4,6 +4,7 @@ pkgver=1.2.0
 pkgrel=1
 pkgdesc="Monster/Uniwill laptop control center: fan curves, RGB, battery, power limits"
 arch=('x86_64')
+options=('!debug')
 packager="Talha Yuksek <talha.yuksek@hotmail.com>"
 url="https://github.com/talhayksk/openmonster"
 license=('GPL-3.0-or-later')
