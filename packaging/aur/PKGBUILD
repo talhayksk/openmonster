@@ -21,7 +21,7 @@ backup=(
 )
 install=openmonster.install
 source=("$pkgname-$pkgver.tar.gz::https://github.com/talhayksk/openmonster/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('2a4e5722c0d65f2d9a1cd674a3c01c3fe8ef17d3a26644e266834d8c80ba3269')
+sha256sums=('463c3490e19560d39d5d1ebc7dff075c6e0d4224c41ea616295b89e311c4c3b2')
 
 build() {
   cd "$pkgname-$pkgver"
