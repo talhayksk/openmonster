@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.2.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.2.1 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -23,12 +23,15 @@ import shlex
 
 from PyQt6.QtCore import (
     Qt, QTimer, QProcess, QProcessEnvironment, QRectF, QSize, QUrl, QLockFile,
+    QByteArray,
 )
 from PyQt6.QtGui import (
     QFont, QColor, QPainter, QPen, QIcon, QPixmap, QAction, QDesktopServices,
+    QKeySequence, QShortcut,
 )
 from PyQt6.QtNetwork import (
     QNetworkAccessManager, QNetworkRequest, QNetworkReply,
+    QLocalServer, QLocalSocket,
 )
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
@@ -50,7 +53,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.2.0"
+APP_VERSION = "1.2.1"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -1727,6 +1730,12 @@ class Main(QMainWindow):
         self.start_hidden = start_hidden
         self.profiles = load_profiles()
         self.settings = load_settings()
+        geo = self.settings.get("window_geometry")
+        if isinstance(geo, str) and geo:
+            try:
+                self.restoreGeometry(QByteArray.fromBase64(geo.encode("ascii")))
+            except (ValueError, TypeError):
+                pass
         self.last_settings = load_last_settings(self.settings)
         self.kbd = load_kbd_settings(self.settings)
         self._kbd_warned = False
@@ -1833,12 +1842,16 @@ class Main(QMainWindow):
             QTimer.singleShot(600, self.helper.start_job)
         self._init_toast()
         self._init_tray()
-        start = int(os.environ.get("MONSTER_GUI_PAGE", "0") or 0)
-        if 0 <= start <= 5:
-            btn = self.nav_group.button(start)
-            if btn:
-                btn.setChecked(True)
-            self._go(start)
+        self._init_shortcuts()
+        env_page = os.environ.get("MONSTER_GUI_PAGE")
+        if env_page is not None:
+            start = _safe_int(env_page, 0, 5, 0)
+        else:
+            start = _safe_int(self.settings.get("last_page", 0), 0, 5, 0)
+        btn = self.nav_group.button(start)
+        if btn:
+            btn.setChecked(True)
+        self._go(start)
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(2000)
@@ -1930,6 +1943,25 @@ class Main(QMainWindow):
         pm = QPixmap(16, 16)
         pm.fill(QColor(color))
         return QIcon(pm)
+
+    def _update_kb_status(self):
+        if not hasattr(self, "kb_status"):
+            return
+        d = kbd_led_dir()
+        if not d:
+            self.kb_status.setText("Klavye LED arayüzü bulunamadı.")
+            return
+        mx = _safe_int(rread(os.path.join(d, "max_brightness")) or 4, 1, 4096, 4)
+        bri = _safe_int(rread(os.path.join(d, "brightness")) or 0, 0, 4096, 0)
+        pct = bri * 100 // mx if mx else 0
+        col = rread(os.path.join(d, "multi_intensity")) or "-"
+        anim = ""
+        if self._anim_timer and self.kbd_animation in ANIM_MODES:
+            anim = " · animasyon: " + ANIM_LABELS[ANIM_MODES.index(self.kbd_animation)]
+        warn = "" if os.access(os.path.join(d, "brightness"), os.W_OK) else \
+            " · yazma izni yok (root gerekli)"
+        self.kb_status.setText(
+            f"Aktif: %{pct} ({bri}/{mx}) · R G B: {col}{anim}{warn}")
 
     def _update_tray_summary(self):
         if not getattr(self, "tray_summary_action", None):
@@ -2236,6 +2268,7 @@ class Main(QMainWindow):
         if kbd_apply_direct(color=(r, g, b), pct=pct):
             self._kbd_warned = False
             self.log(f"[{title}] R={r} G={g} B={b} (%{pct})")
+            self._update_kb_status()
             if tray:
                 self.toast(f"✓ {title}", ok=True)
         else:
@@ -2259,6 +2292,7 @@ class Main(QMainWindow):
         if kbd_apply_direct(pct=pct):
             self._kbd_warned = False
             self.log(f"[{title}] %{pct}")
+            self._update_kb_status()
             if tray:
                 self.toast(f"✓ {title}", ok=True)
         else:
@@ -2293,6 +2327,7 @@ class Main(QMainWindow):
 
     def quit_app(self):
         self._quitting = True
+        self._save_window_state()
         self._stop_anim(clear_saved=False)
         self._webcam_stop_preview()
         try:
@@ -2351,6 +2386,7 @@ class Main(QMainWindow):
             b.toggled.connect(
                 lambda checked, btn=b, k=kind:
                 btn.setIcon(nav_icon(k, "#9cc2ff" if checked else C_MUTED)))
+            b.setToolTip(f"{name} (Ctrl+{i + 1})")
             self.nav_group.addButton(b, i)
             l.addWidget(b)
             if i == 0:
@@ -2368,6 +2404,9 @@ class Main(QMainWindow):
         self.connect_btn = QPushButton("Root'a bağlan")
         self.connect_btn.setObjectName("ghost")
         self.connect_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.connect_btn.setToolTip(
+            "Fan/EC/paket işlemleri için tek seferlik yönetici şifresi ister. "
+            "Klavye ve izleme şifresiz çalışır.")
         self.connect_btn.clicked.connect(self.helper.start_job)
         l.addWidget(self.connect_btn)
         note = QLabel("Şifre yalnızca bir kez sorulur.")
@@ -2376,11 +2415,35 @@ class Main(QMainWindow):
         l.addWidget(note)
         return s
 
+    def _init_shortcuts(self):
+        self._shortcuts = []
+        for i in range(6):
+            sc = QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self)
+            sc.activated.connect(lambda idx=i: self._go(idx))
+            self._shortcuts.append(sc)
+        for seq, fn in (("F5", self.refresh), ("Ctrl+Q", self.quit_app)):
+            sc = QShortcut(QKeySequence(seq), self)
+            sc.activated.connect(fn)
+            self._shortcuts.append(sc)
+
+    def _save_window_state(self):
+        try:
+            geo = bytes(self.saveGeometry().toBase64()).decode("ascii")
+        except (ValueError, TypeError):
+            return
+        if self.settings.get("window_geometry") != geo:
+            self.settings["window_geometry"] = geo
+            save_settings(self.settings)
+
     def _go(self, idx):
+        idx = max(0, min(5, int(idx)))
         # Kamera yalnızca webcam sayfasındayken açık kalsın (gizlilik).
         if idx != 2:
             self._webcam_stop_preview()
         self.stack.setCurrentIndex(idx)
+        if self.settings.get("last_page") != idx and not os.environ.get("MONSTER_GUI_PAGE"):
+            self.settings["last_page"] = idx
+            save_settings(self.settings)
         # Programatik gezinmede de menü seçimini senkron tut.
         if hasattr(self, "nav_group"):
             btn = self.nav_group.button(idx)
@@ -2597,6 +2660,10 @@ class Main(QMainWindow):
         self.kb_val.setStyleSheet("font-size: 18px; font-weight: 700;")
         self.kb_slider.valueChanged.connect(lambda v: self.kb_val.setText(f"%{v}"))
         kl.addWidget(self.kb_slider)
+        self.kb_status = QLabel("Klavye durumu okunuyor…")
+        self.kb_status.setObjectName("muted")
+        self.kb_status.setWordWrap(True)
+        kl.addWidget(self.kb_status)
         hh = QHBoxLayout()
         hh.addWidget(self.kb_val)
         hh.addStretch()
@@ -3322,6 +3389,7 @@ class Main(QMainWindow):
         dbtn.setObjectName("primary")
         dbtn.setCursor(Qt.CursorShape.PointingHandCursor)
         dbtn.clicked.connect(self.run_doctor)
+        self.diag_btn = dbtn
         drow.addWidget(dbtn)
         tccbtn = QPushButton("TCC çakışmasını kapat")
         tccbtn.setObjectName("ghost")
@@ -3335,9 +3403,22 @@ class Main(QMainWindow):
         return self._wrap_scroll(page)
 
     def run_doctor(self):
+        btn = getattr(self, "diag_btn", None)
+        if btn is not None:
+            btn.setDisabled(True)
+            btn.setText("Tanılama çalışıyor…")
+            QTimer.singleShot(12000, self._reset_diag_btn)
+        self.toast("Tanılama çalıştırılıyor…")
         self.run_root(["doctor"], None, cb=self._doctor_done)
 
+    def _reset_diag_btn(self):
+        btn = getattr(self, "diag_btn", None)
+        if btn is not None:
+            btn.setEnabled(True)
+            btn.setText("Tanılama çalıştır")
+
     def _doctor_done(self, lines):
+        self._reset_diag_btn()
         self.log("[Tanılama]\n" + ("\n".join(lines[-80:]) if lines else "çıktı yok"))
         bad = [ln for ln in lines if "[UYARI]" in ln or "[HATA]" in ln]
         if bad:
@@ -4164,14 +4245,33 @@ class Main(QMainWindow):
         l = QVBoxLayout(page)
         l.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        diag = QPushButton("Fan tanısı (diag)")
+        row.setSpacing(8)
+        diag = QPushButton("Tanılama")
         diag.setObjectName("ghost")
         diag.setCursor(Qt.CursorShape.PointingHandCursor)
-        diag.clicked.connect(lambda: self._cmd(["fan", "diag"], "Fan tanı"))
+        diag.setToolTip("Sistem tanılamasını çalıştır ve sonucu günlüğe yaz")
+        diag.clicked.connect(self.run_doctor)
         row.addWidget(diag)
-        rel = QPushButton("Root yardımcıyı yenile")
+        fan_diag = QPushButton("Fan tanısı")
+        fan_diag.setObjectName("ghost")
+        fan_diag.setCursor(Qt.CursorShape.PointingHandCursor)
+        fan_diag.clicked.connect(lambda: self._cmd(["fan", "diag"], "Fan tanı"))
+        row.addWidget(fan_diag)
+        copy = QPushButton("Kopyala")
+        copy.setObjectName("ghost")
+        copy.setCursor(Qt.CursorShape.PointingHandCursor)
+        copy.setToolTip("Günlüğün tamamını panoya kopyala")
+        copy.clicked.connect(self.copy_log)
+        row.addWidget(copy)
+        clear = QPushButton("Temizle")
+        clear.setObjectName("ghost")
+        clear.setCursor(Qt.CursorShape.PointingHandCursor)
+        clear.clicked.connect(self.clear_log)
+        row.addWidget(clear)
+        rel = QPushButton("Root'u yenile")
         rel.setObjectName("ghost")
         rel.setCursor(Qt.CursorShape.PointingHandCursor)
+        rel.setToolTip("Root yardımcı sürecini yeniden başlat")
         rel.clicked.connect(lambda: self.helper.send(["reload"]))
         row.addWidget(rel)
         row.addStretch()
@@ -4182,6 +4282,14 @@ class Main(QMainWindow):
         l.addWidget(self.logview, 1)
         self.log("monster-gui hazir. Root yardımı arka planda başlatılacak.")
         return page
+
+    def copy_log(self):
+        QApplication.clipboard().setText(self.logview.toPlainText())
+        self.toast("Günlük panoya kopyalandı")
+
+    def clear_log(self):
+        self.logview.clear()
+        self.log("Günlük temizlendi.")
 
     # ---------- komut / durum ----------
     def _cmd(self, args, title=None):
@@ -4546,6 +4654,7 @@ class Main(QMainWindow):
             self._set_saved_animation(mode)
         shown = label or ANIM_LABELS[ANIM_MODES.index(mode)]
         self.log(f"Klavye animasyonu: {shown}")
+        self._update_kb_status()
 
     def _stop_anim(self, clear_saved=True, quiet=False):
         if self._anim_timer:
@@ -4555,6 +4664,7 @@ class Main(QMainWindow):
                 self.log("Klavye animasyonu durdu.")
         if clear_saved:
             self._set_saved_animation("")
+        self._update_kb_status()
 
     def _anim_tick(self):
         m = self._anim_mode
@@ -4594,12 +4704,16 @@ class Main(QMainWindow):
         self.set_kbd_brightness(self.kb_slider.value(), "Klavye parlaklık")
 
     def pick_color(self):
-        c = QColorDialog.getColor(QColor(C_ACCENT), self, "Klavye rengi seç")
+        cur = self.kbd.get("color", [255, 255, 255])
+        initial = QColor(*cur) if isinstance(cur, (list, tuple)) and len(cur) == 3 else QColor(C_ACCENT)
+        c = QColorDialog.getColor(initial, self, "Klavye rengi seç")
         if c.isValid():
             self.set_kbd_color(c.red(), c.green(), c.blue(), "renk")
 
     def log(self, text):
         self.logview.appendPlainText(text)
+        sb = self.logview.verticalScrollBar()
+        sb.setValue(sb.maximum())
 
     def set_root_status(self, active, text=None):
         if active is None:
@@ -4650,6 +4764,7 @@ class Main(QMainWindow):
                     APP_NAME, "Arka planda çalışıyor. Menü için sistem tepsisindeki "
                     "simgeye sağ tıklayın.", QSystemTrayIcon.MessageIcon.Information, 3500)
             return
+        self._save_window_state()
         self._stop_anim()
         self._webcam_stop_preview()
         super().closeEvent(ev)
@@ -4690,6 +4805,7 @@ class Main(QMainWindow):
     def refresh(self):
         self._read_thermal()
         self._update_tray_summary()
+        self._update_kb_status()
         # Pencere tepsideyken agir okumalari (nvidia-smi, disk vb.) durdur.
         if (getattr(self, "_stats_ready", False) and not self.isVisible()
                 and getattr(self, "tray", None) and self.tray.isVisible()):
@@ -4808,18 +4924,40 @@ def main():
     app.setStyle("Fusion")
     app.setStyleSheet(QSS)
     app.setQuitOnLastWindowClosed(False)
-    lock = QLockFile(os.path.join(tempfile.gettempdir(),
-                                  f"openmonster-{os.getuid()}.lock"))
+    server_name = f"openmonster-{os.getuid()}"
+    probe = QLocalSocket()
+    probe.connectToServer(server_name)
+    if probe.waitForConnected(200):
+        probe.write(b"show\n")
+        probe.waitForBytesWritten(200)
+        probe.disconnectFromServer()
+        return
+    lock = QLockFile(os.path.join(tempfile.gettempdir(), server_name + ".lock"))
     if not lock.tryLock(100):
         QMessageBox.information(
             None, APP_NAME,
             "OpenMonster zaten çalışıyor. Sistem tepsisindeki simgeyi kullanın.")
         return
+    QLocalServer.removeServer(server_name)
+    server = QLocalServer()
+    server.listen(server_name)
     hidden = "--tray" in sys.argv or "--minimized" in sys.argv
     win = Main(start_hidden=hidden)
+
+    def _activate_existing():
+        while server.hasPendingConnections():
+            sock = server.nextPendingConnection()
+            sock.waitForReadyRead(100)
+            sock.readAll()
+            sock.disconnectFromServer()
+            sock.deleteLater()
+            win.show_window()
+
+    server.newConnection.connect(_activate_existing)
     if not hidden or not win.tray.isVisible():
         win.show()
     rc = app.exec()
+    server.close()
     lock.unlock()
     sys.exit(rc)
 

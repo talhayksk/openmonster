@@ -14,7 +14,7 @@ python3 -m py_compile gui/monstergui.py
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.2\.0'
+echo "$ver" | grep -q 'v1\.2\.1'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true

@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.2.0
+Version:        1.2.1
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -90,6 +90,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 21 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.1-1
+- Usability: single-instance second launch brings the existing window to
+  front via a local socket; live keyboard LED status line; Ctrl+1..6/F5/Ctrl+Q
+  shortcuts; window geometry and last-page memory; log copy/clear/diagnostics
+  buttons and auto-scroll; current color as color-picker initial value.
+
 * Sun Dec 20 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.0-1
 - Add monsterctl doctor diagnostics, JSON output for status/monitor/kbd,
   interactive TUI, hotkey commands and TCC conflict management.
