@@ -170,6 +170,34 @@ static int kbd_conf_write(int brightness, int r, int g, int b)
 	return 0;
 }
 
+/* kbd.conf icindeki degerleri koruyarak yalnizca verilen alanlari guncelle. */
+static int kbd_conf_update(int has_bri, int bri, int has_color, int r, int g, int b)
+{
+	int cur_bri = 100, cr = 255, cg = 255, cb = 255;
+	FILE *f = fopen(KBD_CONFIG_PATH, "r");
+	if (f) {
+		char line[256];
+		while (fgets(line, sizeof(line), f)) {
+			char *eq = strchr(line, '=');
+			if (!eq) continue;
+			*eq = '\0';
+			int v = atoi(eq + 1);
+			if (strcmp(line, "kbd_brightness") == 0) cur_bri = v;
+			else if (strcmp(line, "kbd_color_r") == 0) cr = v;
+			else if (strcmp(line, "kbd_color_g") == 0) cg = v;
+			else if (strcmp(line, "kbd_color_b") == 0) cb = v;
+		}
+		fclose(f);
+	}
+	if (has_bri) cur_bri = bri < 0 ? 0 : (bri > 100 ? 100 : bri);
+	if (has_color) {
+		cr = r < 0 ? 0 : (r > 255 ? 255 : r);
+		cg = g < 0 ? 0 : (g > 255 ? 255 : g);
+		cb = b < 0 ? 0 : (b > 255 ? 255 : b);
+	}
+	return kbd_conf_write(cur_bri, cr, cg, cb);
+}
+
 // hwmon numarasi boot'lar arasi degisebilir; "uniwill" adli hwmon'u bul
 static const char *uniwill_hwmon(void)
 {
@@ -676,6 +704,8 @@ static int cmd_kbd(int argc, char **argv)
 			fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
 			return 1;
 		}
+		if (kbd_conf_update(1, 100, 0, 0, 0, 0) != 0)
+			fprintf(stderr, "Uyari: %s yazilamadi (izin?)\n", KBD_CONFIG_PATH);
 		printf("Klavye isigi: TAM (%d/%d)\n", bri, mx);
 		return 0;
 	}
@@ -685,6 +715,8 @@ static int cmd_kbd(int argc, char **argv)
 			fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
 			return 1;
 		}
+		if (kbd_conf_update(1, 0, 0, 0, 0, 0) != 0)
+			fprintf(stderr, "Uyari: %s yazilamadi (izin?)\n", KBD_CONFIG_PATH);
 		printf("Klavye isigi: KAPALI\n");
 		return 0;
 	}
@@ -702,6 +734,7 @@ static int cmd_kbd(int argc, char **argv)
 			fprintf(stderr, "LED yazilamadi (root?)\n");
 			return 1;
 		}
+		int turned_on = 0;
 		// isik kapaliysa renk gorunmez; parlakligi ac ve dogrula
 		if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) == 0) {
 			int bri = 0, mx = 0;
@@ -710,9 +743,12 @@ static int cmd_kbd(int argc, char **argv)
 				fprintf(stderr, "LED parlakligi acilamadi (%s)\n", led);
 				return 1;
 			}
+			turned_on = 1;
 			printf("Parlaklik 0 idi, acildi (%d/%d).\n", bri, mx);
 		}
-		printf("Klavye rengi: R=%d G=%d B=%d\n", r, g, b);
+		if (kbd_conf_update(turned_on, 100, 1, r, g, b) != 0)
+			fprintf(stderr, "Uyari: %s yazilamadi (izin?)\n", KBD_CONFIG_PATH);
+		printf("Klavye rengi: R=%d G=%d B=%d (kalici)\n", r, g, b);
 		return 0;
 	}
 
@@ -733,7 +769,9 @@ static int cmd_kbd(int argc, char **argv)
 		fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
 		return 1;
 	}
-	printf("Klavye parlaklik: %d%% (%d/%d)\n", pct, bri, mx);
+	if (kbd_conf_update(1, pct, 0, 0, 0, 0) != 0)
+		fprintf(stderr, "Uyari: %s yazilamadi (izin?)\n", KBD_CONFIG_PATH);
+	printf("Klavye parlaklik: %d%% (%d/%d) (kalici)\n", pct, bri, mx);
 	return 0;
 }
 
@@ -2370,7 +2408,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.2.1)\n");
+		printf("OpenMonster tanilama (v1.2.2)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -2788,7 +2826,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.2.1");
+		"v1.2.2");
 }
 
 static void usage(void)
@@ -2800,7 +2838,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.2.1\n");
+		printf("monster-ctl v1.2.2\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

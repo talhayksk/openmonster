@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.2.1 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.2.2 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -53,7 +53,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.2.1"
+APP_VERSION = "1.2.2"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -760,6 +760,35 @@ def game_running_py():
     except OSError:
         pass
     return False
+
+
+def kbd_conf_read_file():
+    """Tek dogruluk kaynagi /etc/openmonster/kbd.conf dosyasini oku."""
+    out = {"brightness": None, "color": None}
+    vals = {}
+    try:
+        with open(KBD_CONFIG_FILE, encoding="utf-8") as fh:
+            for line in fh:
+                line = line.strip()
+                if not line or line.startswith("#") or "=" not in line:
+                    continue
+                key, val = line.split("=", 1)
+                key = key.strip()
+                if key in ("kbd_brightness", "kbd_color_r", "kbd_color_g",
+                           "kbd_color_b"):
+                    try:
+                        vals[key] = int(val.strip())
+                    except ValueError:
+                        pass
+    except OSError:
+        return out
+    if "kbd_brightness" in vals and 0 <= vals["kbd_brightness"] <= 100:
+        out["brightness"] = vals["kbd_brightness"]
+    if all(k in vals for k in ("kbd_color_r", "kbd_color_g", "kbd_color_b")):
+        col = [vals["kbd_color_r"], vals["kbd_color_g"], vals["kbd_color_b"]]
+        if all(0 <= c <= 255 for c in col):
+            out["color"] = col
+    return out
 
 
 def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
@@ -1738,6 +1767,7 @@ class Main(QMainWindow):
                 pass
         self.last_settings = load_last_settings(self.settings)
         self.kbd = load_kbd_settings(self.settings)
+        self._sync_kbd_from_conf(update_ui=False, persist=True)
         self._kbd_warned = False
         self.kbd_animation = str(self.settings.get("animation") or "")
         if self.kbd_animation not in ANIM_MODES:
@@ -2003,7 +2033,7 @@ class Main(QMainWindow):
 
         km = m.addMenu("Klavye rengi")
         for name, rgb in (("Beyaz", (255, 255, 255)), ("Mavi", (0, 80, 255)),
-                          ("Yeşil", (0, 255, 120)), ("Kırmızı", (255, 40, 40)),
+                          ("Yeşil", (0, 255, 0)), ("Kırmızı", (255, 40, 40)),
                           ("Turkuaz", (0, 220, 255)), ("Mor", (200, 0, 255))):
             act = km.addAction(self._color_icon(QColor(*rgb)), name)
             act.triggered.connect(
@@ -2225,7 +2255,34 @@ class Main(QMainWindow):
         except OSError as exc:
             self.log(f"Klavye ayar dosyası yazılamadı ({KBD_CONFIG_FILE}): {exc}")
 
+    def _sync_kbd_from_conf(self, update_ui=True, persist=False):
+        """kbd.conf'u tek dogruluk kaynagi olarak GUI ayarlarina isle."""
+        kc = kbd_conf_read_file()
+        changed = False
+        if kc["brightness"] is not None and kc["brightness"] != self.kbd.get("brightness"):
+            self.kbd["brightness"] = kc["brightness"]
+            changed = True
+        if kc["color"] is not None and list(kc["color"]) != list(self.kbd.get("color", [])):
+            self.kbd["color"] = list(kc["color"])
+            changed = True
+        if changed and persist:
+            self.settings["kbd"] = {
+                "brightness": int(self.kbd.get("brightness", 100)),
+                "color": list(self.kbd.get("color", [255, 255, 255])),
+            }
+            save_settings(self.settings)
+        if changed and update_ui:
+            pct = int(self.kbd.get("brightness", 100))
+            if hasattr(self, "kb_slider"):
+                self.kb_slider.blockSignals(True)
+                self.kb_slider.setValue(pct)
+                self.kb_slider.blockSignals(False)
+            if hasattr(self, "kb_val"):
+                self.kb_val.setText(f"%{pct}")
+        return changed
+
     def _kbd_apply_saved(self):
+        self._sync_kbd_from_conf(update_ui=True, persist=True)
         if self.kbd_animation in ANIM_MODES:
             self._start_anim(self.kbd_animation,
                              ANIM_LABELS[ANIM_MODES.index(self.kbd_animation)],
@@ -2676,7 +2733,7 @@ class Main(QMainWindow):
         colors = QHBoxLayout()
         colors.setSpacing(8)
         for (r, g, b, name) in ((255, 255, 255, "Beyaz"), (0, 80, 255, "Mavi"),
-                                (0, 255, 120, "Yeşil"), (255, 40, 40, "Kırmızı"),
+                                (0, 255, 0, "Yeşil"), (255, 40, 40, "Kırmızı"),
                                 (0, 220, 255, "Turkuaz"), (200, 0, 255, "Mor")):
             b_ = QPushButton()
             b_.setFixedSize(30, 30)
@@ -4805,6 +4862,7 @@ class Main(QMainWindow):
     def refresh(self):
         self._read_thermal()
         self._update_tray_summary()
+        self._sync_kbd_from_conf(update_ui=True, persist=True)
         self._update_kb_status()
         # Pencere tepsideyken agir okumalari (nvidia-smi, disk vb.) durdur.
         if (getattr(self, "_stats_ready", False) and not self.isVisible()

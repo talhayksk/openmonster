@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.2.1
+Version:        1.2.2
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -90,6 +90,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sat Dec 26 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.2-1
+- Fix keyboard color persistence: make /etc/openmonster/kbd.conf the single
+  source of truth and sync it into GUI settings at startup and on change.
+- Persist monsterctl kbd color/brightness/on/off changes to kbd.conf.
+- Fix mislabeled green preset: "Yesil" is now pure green (0,255,0) instead of
+  teal (0,255,120); turquoise preset remains separate.
+
 * Mon Dec 21 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.1-1
 - Usability: single-instance second launch brings the existing window to
   front via a local socket; live keyboard LED status line; Ctrl+1..6/F5/Ctrl+Q
