@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.2.2 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.3.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -53,7 +53,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.2.2"
+APP_VERSION = "1.3.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -760,6 +760,55 @@ def game_running_py():
     except OSError:
         pass
     return False
+
+
+def awake_state_path():
+    rt = os.environ.get("XDG_RUNTIME_DIR")
+    if rt:
+        return os.path.join(rt, "openmonster-awake.state")
+    return os.path.join(tempfile.gettempdir(),
+                        f"openmonster-awake-{os.getuid()}.state")
+
+
+def _awake_pid_alive(pid):
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        with open(f"/proc/{pid}/cmdline", "rb") as fh:
+            cmd = fh.read().replace(b"\0", b" ").decode("utf-8", "ignore")
+    except OSError:
+        return False
+    return "systemd-inhibit" in cmd and "OpenMonster" in cmd
+
+
+def awake_status_py():
+    path = awake_state_path()
+    data = {}
+    try:
+        with open(path, encoding="utf-8") as fh:
+            for line in fh:
+                if "=" in line:
+                    k, v = line.strip().split("=", 1)
+                    data[k] = v
+    except OSError:
+        return {"active": False}
+    try:
+        pid = int(data.get("pid", 0))
+        end = int(data.get("end", 0))
+        minutes = int(data.get("minutes", 0))
+    except ValueError:
+        return {"active": False}
+    now = int(time.time())
+    if pid <= 0 or end <= now or not _awake_pid_alive(pid):
+        try:
+            os.unlink(path)
+        except OSError:
+            pass
+        return {"active": False}
+    return {"active": True, "pid": pid, "end": end,
+            "minutes": minutes, "remaining": max(0, end - now)}
 
 
 def kbd_conf_read_file():
@@ -2014,6 +2063,8 @@ class Main(QMainWindow):
             parts.append(f"Fan {sum(fans) // len(fans)} rpm")
         if cap:
             parts.append(f"Batarya %{cap}")
+        if awake_status_py().get("active"):
+            parts.append("Ekran açık")
         text = "  ·  ".join(parts) if parts else "OpenMonster"
         self.tray_summary_action.setText(text)
         if getattr(self, "tray", None):
@@ -2060,6 +2111,15 @@ class Main(QMainWindow):
                                   self.apply_profile(p))
         fm.addSeparator()
         fm.addAction("Otomatik (EC)", self.fan_ec_auto)
+
+        awm = m.addMenu("Ekranı açık tut")
+        for label, mins in (("30 dakika", 30), ("1 saat", 60),
+                            ("2 saat", 120), ("3 saat", 180)):
+            act = awm.addAction(label)
+            act.triggered.connect(lambda _=False, mins=mins:
+                                  self.start_awake(mins, tray=True))
+        awm.addSeparator()
+        awm.addAction("Durdur", lambda: self.stop_awake(tray=True))
 
         m.addSeparator()
         auto = m.addAction("Açılışta arka planda başlat")
@@ -3432,6 +3492,46 @@ class Main(QMainWindow):
 
         l.addWidget(self._webcam_card())
 
+        aw = Card()
+        al = QVBoxLayout(aw)
+        al.setContentsMargins(18, 16, 18, 16)
+        al.setSpacing(8)
+        al.addWidget(make_title("EKRANI AÇIK TUT"))
+        al.addWidget(self._hint(
+            "systemd-inhibit ile ekranın kapanmasını ve uykuyu engeller. "
+            "Süre dolunca otomatik biter."))
+        arow = QHBoxLayout()
+        arow.setSpacing(8)
+        self.awake_minutes = QSpinBox()
+        self.awake_minutes.setRange(1, 1440)
+        self.awake_minutes.setSuffix(" dk")
+        self.awake_minutes.setValue(_safe_int(self.settings.get("awake_minutes", 120),
+                                              1, 1440, 120))
+        self.awake_minutes.setToolTip("Ekranın açık kalacağı süre (dakika)")
+        arow.addWidget(self.awake_minutes)
+        for label, mins in (("30 dk", 30), ("1 sa", 60), ("2 sa", 120), ("3 sa", 180)):
+            b = QPushButton(label)
+            b.setObjectName("ghost")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.clicked.connect(lambda _=False, m=mins: self.awake_minutes.setValue(m))
+            arow.addWidget(b)
+        arow.addStretch()
+        self.awake_start_btn = QPushButton("Başlat")
+        self.awake_start_btn.setObjectName("primary")
+        self.awake_start_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.awake_start_btn.clicked.connect(lambda: self.start_awake())
+        arow.addWidget(self.awake_start_btn)
+        self.awake_stop_btn = QPushButton("Durdur")
+        self.awake_stop_btn.setObjectName("ghost")
+        self.awake_stop_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.awake_stop_btn.clicked.connect(lambda: self.stop_awake())
+        arow.addWidget(self.awake_stop_btn)
+        al.addLayout(arow)
+        self.awake_status = QLabel("Ekran açık tutma: kapalı")
+        self.awake_status.setObjectName("muted")
+        al.addWidget(self.awake_status)
+        l.addWidget(aw)
+
         diag = Card()
         dl = QVBoxLayout(diag)
         dl.setContentsMargins(18, 16, 18, 16)
@@ -3458,6 +3558,61 @@ class Main(QMainWindow):
         l.addWidget(diag)
         l.addStretch()
         return self._wrap_scroll(page)
+
+    def start_awake(self, minutes=None, tray=False):
+        if minutes is None:
+            minutes = self.awake_minutes.value() if hasattr(self, "awake_minutes") else 120
+        minutes = _safe_int(minutes, 1, 1440, 120)
+        if hasattr(self, "awake_minutes"):
+            self.awake_minutes.setValue(minutes)
+        self.settings["awake_minutes"] = minutes
+        save_settings(self.settings)
+        try:
+            res = subprocess.run([monsterctl_bin(), "awake", str(minutes)],
+                                 capture_output=True, text=True, timeout=6)
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"Ekran açık tutma başlatılamadı: {exc}")
+            self.toast("Ekran açık tutma başlatılamadı", ok=False)
+            self._update_awake_status()
+            return
+        out = (res.stdout or "").strip()
+        err = (res.stderr or "").strip()
+        if res.returncode != 0:
+            self.log(f"Ekran açık tutma hatası: {err or out}")
+            self.toast("Ekran açık tutma başlatılamadı", ok=False)
+        else:
+            self.log(out or f"Ekran {minutes} dk açık tutulacak")
+            self.toast(f"Ekran {minutes} dk açık kalacak")
+        self._update_awake_status()
+
+    def stop_awake(self, tray=False):
+        try:
+            res = subprocess.run([monsterctl_bin(), "awake", "off"],
+                                 capture_output=True, text=True, timeout=6)
+            out = (res.stdout or "").strip()
+            self.log(out or "Ekran açık tutma durduruldu")
+        except (OSError, subprocess.SubprocessError) as exc:
+            self.log(f"Ekran açık tutma durdurulamadı: {exc}")
+        self.toast("Ekran açık tutma durduruldu")
+        self._update_awake_status()
+
+    def _update_awake_status(self):
+        st = awake_status_py()
+        if getattr(self, "awake_stop_btn", None) is not None:
+            self.awake_stop_btn.setEnabled(bool(st.get("active")))
+        if getattr(self, "awake_start_btn", None) is not None:
+            self.awake_start_btn.setText("Süreyi güncelle" if st.get("active") else "Başlat")
+        if not hasattr(self, "awake_status"):
+            return
+        if st.get("active"):
+            rem = int(st.get("remaining", 0))
+            h, rem2 = divmod(rem, 3600)
+            m, s = divmod(rem2, 60)
+            left = (f"{h} sa {m} dk" if h else (f"{m} dk {s} sn" if m else f"{s} sn"))
+            self.awake_status.setText(
+                f"Açık · {left} kaldı (toplam {st.get('minutes', 0)} dk)")
+        else:
+            self.awake_status.setText("Kapalı")
 
     def run_doctor(self):
         btn = getattr(self, "diag_btn", None)
@@ -4864,6 +5019,7 @@ class Main(QMainWindow):
         self._update_tray_summary()
         self._sync_kbd_from_conf(update_ui=True, persist=True)
         self._update_kb_status()
+        self._update_awake_status()
         # Pencere tepsideyken agir okumalari (nvidia-smi, disk vb.) durdur.
         if (getattr(self, "_stats_ready", False) and not self.isVisible()
                 and getattr(self, "tray", None) and self.tray.isVisible()):

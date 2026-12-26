@@ -14,7 +14,7 @@ python3 -m py_compile gui/monstergui.py
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.2\.2'
+echo "$ver" | grep -q 'v1\.3\.0'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true
@@ -41,6 +41,17 @@ for line in sys.stdin:
         d = json.loads(line)
         assert "cpu_temp" in d and "battery" in d
 '
+fi
+
+echo "==> awake status --json"
+aw="$(./monsterctl awake status --json 2>/dev/null || true)"
+if ! printf '%s' "$aw" | python3 -c '
+import json, sys
+d = json.load(sys.stdin)
+assert "active" in d
+'; then
+    echo "awake JSON gecersiz" >&2
+    exit 1
 fi
 
 echo "==> Python yardimci fonksiyonlar (PyQt6 olmadan AST/parse kontrolu)"

@@ -2408,7 +2408,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.2.2)\n");
+		printf("OpenMonster tanilama (v1.3.0)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -2645,6 +2645,220 @@ static int cmd_tui(void)
 	return rc;
 }
 
+// ---------- ekrani acik tut (systemd-inhibit) ----------
+static void awake_state_path(char *out, size_t len)
+{
+	const char *rt = getenv("XDG_RUNTIME_DIR");
+	if (rt && *rt)
+		snprintf(out, len, "%s/openmonster-awake.state", rt);
+	else
+		snprintf(out, len, "/tmp/openmonster-awake-%u.state", (unsigned)getuid());
+}
+
+static int parse_duration_seconds(const char *s, int *out)
+{
+	if (!s || !*s) return -1;
+	long total = 0;
+	int any = 0;
+	while (*s) {
+		while (*s == ' ' || *s == '\t') s++;
+		if (!*s) break;
+		char *end = NULL;
+		long v = strtol(s, &end, 10);
+		if (end == s || v < 0) return -1;
+		int mult = 60; // varsayilan: dakika
+		if (*end == 'h' || *end == 'H') { mult = 3600; end++; }
+		else if (*end == 'm' || *end == 'M') { mult = 60; end++; }
+		else if (*end == 's' || *end == 'S') { mult = 1; end++; }
+		else if (*end && *end != ' ') return -1;
+		total += v * mult;
+		any = 1;
+		s = end;
+	}
+	if (!any || total < 1 || total > 86400) return -1;
+	*out = (int)total;
+	return 0;
+}
+
+static int awake_pid_alive(pid_t pid)
+{
+	if (pid <= 0 || kill(pid, 0) != 0) return 0;
+	char p[64], buf[512];
+	snprintf(p, sizeof(p), "/proc/%d/cmdline", (int)pid);
+	int fd = open(p, O_RDONLY);
+	if (fd < 0) return 0;
+	ssize_t n = read(fd, buf, sizeof(buf) - 1);
+	close(fd);
+	if (n <= 0) return 0;
+	buf[n] = '\0';
+	for (ssize_t i = 0; i < n; i++)
+		if (buf[i] == '\0') buf[i] = ' ';
+	return strstr(buf, "systemd-inhibit") != NULL &&
+	       strstr(buf, "OpenMonster") != NULL;
+}
+
+static int awake_read_state(pid_t *pid, time_t *end, int *minutes)
+{
+	char path[256], line[256];
+	awake_state_path(path, sizeof(path));
+	FILE *f = fopen(path, "r");
+	if (!f) return -1;
+	pid_t p = 0; long e = 0; int m = 0;
+	while (fgets(line, sizeof(line), f)) {
+		if (strncmp(line, "pid=", 4) == 0) p = (pid_t)atoi(line + 4);
+		else if (strncmp(line, "end=", 4) == 0) e = atol(line + 4);
+		else if (strncmp(line, "minutes=", 8) == 0) m = atoi(line + 8);
+	}
+	fclose(f);
+	if (p <= 0 || e <= 0 || !awake_pid_alive(p) || time(NULL) >= (time_t)e) {
+		unlink(path);
+		return -1;
+	}
+	if (pid) *pid = p;
+	if (end) *end = (time_t)e;
+	if (minutes) *minutes = m;
+	return 0;
+}
+
+static int awake_stop(void)
+{
+	char path[256];
+	awake_state_path(path, sizeof(path));
+	pid_t pid = 0;
+	time_t end = 0;
+	int minutes = 0;
+	int active = awake_read_state(&pid, &end, &minutes) == 0;
+	if (active) {
+		kill(-pid, SIGTERM);
+		kill(pid, SIGTERM);
+		usleep(150000);
+		if (kill(pid, 0) == 0) kill(pid, SIGKILL);
+	}
+	unlink(path);
+	return active;
+}
+
+static int cmd_awake(int argc, char **argv)
+{
+	const char *sub = argc >= 2 ? argv[1] : "status";
+	int json = (argc >= 3 && strcmp(argv[2], "--json") == 0);
+	char path[256];
+	awake_state_path(path, sizeof(path));
+
+	if (strcmp(sub, "status") == 0 || strcmp(sub, "--json") == 0) {
+		if (strcmp(sub, "--json") == 0) json = 1;
+		pid_t pid = 0;
+		time_t end = 0;
+		int minutes = 0;
+		int active = awake_read_state(&pid, &end, &minutes) == 0;
+		if (json) {
+			if (active) {
+				long rem = (long)(end - time(NULL));
+				if (rem < 0) rem = 0;
+				printf("{\"active\":true,\"pid\":%d,\"remaining_seconds\":%ld,"
+				       "\"end\":%ld,\"minutes\":%d}\n",
+				       (int)pid, rem, (long)end, minutes);
+			} else {
+				printf("{\"active\":false}\n");
+			}
+			return 0;
+		}
+		if (!active) {
+			printf("Ekran acik tutma: kapali\n");
+			return 0;
+		}
+		long rem = (long)(end - time(NULL));
+		if (rem < 0) rem = 0;
+		struct tm tmv;
+		localtime_r(&end, &tmv);
+		char hhmm[16];
+		strftime(hhmm, sizeof(hhmm), "%H:%M", &tmv);
+		printf("Ekran acik tutma: aktif, kalan %ld dk %ld sn "
+		       "(bitis %s, toplam %d dk, pid %d)\n",
+		       rem / 60, rem % 60, hhmm, minutes, (int)pid);
+		return 0;
+	}
+	if (strcmp(sub, "off") == 0 || strcmp(sub, "stop") == 0) {
+		if (awake_stop()) printf("Ekran acik tutma durduruldu.\n");
+		else printf("Ekran acik tutma zaten kapali.\n");
+		return 0;
+	}
+	if (strcmp(sub, "on") == 0 && argc >= 3) sub = argv[2];
+	if (strcmp(sub, "help") == 0 || strcmp(sub, "-h") == 0 ||
+	    strcmp(sub, "--help") == 0) {
+		printf("kullanim: monsterctl awake <sure>|off|status [--json]\n"
+		       "  sure: 90 (dakika), 90m, 2h, 1h30m (1..86400 sn)\n");
+		return 0;
+	}
+	int sec = 0;
+	if (parse_duration_seconds(sub, &sec) != 0) {
+		fprintf(stderr, "kullanim: monsterctl awake <sure>|off|status [--json]\n"
+		                "  ornek: monsterctl awake 90m | 2h | 1h30m | 120\n");
+		return 2;
+	}
+	awake_stop();
+	char logp[300];
+	snprintf(logp, sizeof(logp), "%s.log", path);
+	pid_t pid = fork();
+	if (pid < 0) { perror("fork"); return 1; }
+	if (pid == 0) {
+		setsid();
+		int dn = open("/dev/null", O_RDWR);
+		if (dn >= 0) {
+			dup2(dn, STDIN_FILENO);
+			dup2(dn, STDOUT_FILENO);
+			if (dn > 2) close(dn);
+		}
+		int lg = open(logp, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+		if (lg >= 0) {
+			dup2(lg, STDERR_FILENO);
+			if (lg > 2) close(lg);
+		}
+		char secs[32];
+		snprintf(secs, sizeof(secs), "%d", sec);
+		execlp("systemd-inhibit", "systemd-inhibit",
+		       "--what=idle:sleep", "--who=OpenMonster",
+		       "--why=Ekran acik tutuluyor", "sleep", secs, (char *)NULL);
+		_exit(127);
+	}
+	usleep(200000);
+	int st = 0;
+	if (waitpid(pid, &st, WNOHANG) == pid) {
+		char msg[256] = "systemd-inhibit baslatilamadi";
+		FILE *lf = fopen(logp, "r");
+		if (lf) {
+			if (fgets(msg, sizeof(msg), lf)) {
+				char *nl = strchr(msg, '\n');
+				if (nl) *nl = '\0';
+			}
+			fclose(lf);
+		}
+		fprintf(stderr, "HATA: %s\n", msg);
+		unlink(path);
+		return 1;
+	}
+	time_t now = time(NULL);
+	time_t end = now + sec;
+	FILE *f = fopen(path, "w");
+	if (!f) {
+		perror("durum dosyasi yazilamadi");
+		kill(-pid, SIGTERM);
+		kill(pid, SIGTERM);
+		return 1;
+	}
+	int mins = (sec + 59) / 60;
+	fprintf(f, "pid=%d\nstart=%ld\nend=%ld\nminutes=%d\n",
+	        (int)pid, (long)now, (long)end, mins);
+	fclose(f);
+	chmod(path, 0644);
+	struct tm tmv;
+	localtime_r(&end, &tmv);
+	char hhmm[16];
+	strftime(hhmm, sizeof(hhmm), "%H:%M", &tmv);
+	printf("Ekran %d dakika boyunca acik tutulacak (bitis %s).\n", mins, hhmm);
+	return 0;
+}
+
 // ---------- root yardimci (GUI icin, M5) ----------
 // pkexec ile BIR KEZ acilir; sonraki komutlar sifresiz calisir.
 // Protokol: her satir bir subkomut (orn "fan 60 --fan both", "kbd color 0 80 255").
@@ -2815,6 +3029,7 @@ static void usage_to(FILE *out)
 		"  monsterctl hotkey kbd-toggle|kbd-on|kbd-off|kbd-color <R G B>|\n"
 		"                    kbd-brightness <0-100>|fan-silent|fan-balanced|fan-performance\n"
 		"  monsterctl tcc status|off|on       (TUXEDO Control Center cakismasi)\n"
+		"  monsterctl awake <sure>|off|status [--json]  (ekrani acik tut)\n"
 		"  sudo monsterctl fan <0-100> [--fan main|secondary|both]\n"
 		"  sudo monsterctl fan auto | dump\n"
 		"  sudo monsterctl fanprofile [--interval <sn>] [--curve <T:P,...>]\n"
@@ -2826,7 +3041,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.2.2");
+		"v1.3.0");
 }
 
 static void usage(void)
@@ -2838,7 +3053,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.2.2\n");
+		printf("monster-ctl v1.3.0\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
@@ -2865,6 +3080,7 @@ int main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "doctor") == 0)  return cmd_doctor(argc - 1, argv + 1);
 	if (strcmp(argv[1], "tcc") == 0)     return cmd_tcc(argc - 1, argv + 1);
+	if (strcmp(argv[1], "awake") == 0)   return cmd_awake(argc - 1, argv + 1);
 	if (strcmp(argv[1], "hotkey") == 0)  return cmd_hotkey(argc - 1, argv + 1);
 	if (strcmp(argv[1], "tui") == 0)     return cmd_tui();
 	if (strcmp(argv[1], "fan") == 0)     return cmd_fan(argc - 1, argv + 1);

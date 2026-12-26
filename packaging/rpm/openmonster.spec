@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.2.2
+Version:        1.3.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -90,6 +90,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.0-1
+- Add keep-screen-awake feature via systemd-inhibit (idle:sleep):
+  monsterctl awake <sure>|off|status [--json], GUI System page control with
+  countdown and manual 1-1440 minute duration, tray quick durations.
+- Persist last selected duration in settings.
+
 * Sat Dec 26 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.2-1
 - Fix keyboard color persistence: make /etc/openmonster/kbd.conf the single
   source of truth and sync it into GUI settings at startup and on change.
