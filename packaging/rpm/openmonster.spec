@@ -77,6 +77,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/bin/monsterctl
 /usr/bin/openmonster
 /usr/share/openmonster/monstergui.py
+/usr/share/openmonster/assets/github.svg
 /usr/share/applications/openmonster.desktop
 /usr/share/icons/hicolor/*/apps/openmonster.png
 /usr/share/icons/hicolor/scalable/apps/openmonster.svg

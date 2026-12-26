@@ -29,6 +29,7 @@ install: $(TARGET)
 	install -Dm0644 gui/monstergui.py $(DESTDIR)$(PREFIX)/share/openmonster/monstergui.py
 	install -Dm0644 packaging/openmonster.desktop $(DESTDIR)$(PREFIX)/share/applications/openmonster.desktop
 	install -Dm0644 assets/openmonster.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/openmonster.svg
+	install -Dm0644 assets/github.svg $(DESTDIR)$(PREFIX)/share/openmonster/assets/github.svg
 	for s in $(ICON_SIZES); do \
 		install -Dm0644 assets/icons/openmonster-$$s.png \
 			$(DESTDIR)$(PREFIX)/share/icons/hicolor/$${s}x$${s}/apps/openmonster.png; \
@@ -54,6 +55,7 @@ uninstall:
 	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/monstergui.py
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/openmonster.desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/openmonster.svg
+	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/assets/github.svg
 	for s in $(ICON_SIZES); do \
 		rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/$${s}x$${s}/apps/openmonster.png; \
 	done

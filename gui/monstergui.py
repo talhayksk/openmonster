@@ -2129,10 +2129,15 @@ class Main(QMainWindow):
         self._tray_update_action = m.addAction(
             "Güncelleme •" if self._update_available else "Güncelleme kontrol et",
             self._open_update_page)
+        m.addAction(QIcon(_project_or_system("assets", "github.svg")),
+                    "GitHub deposu", self._open_github)
         m.addAction(f"Hakkında · v{APP_VERSION}", self._about)
         m.addSeparator()
         m.addAction("Çıkış", self.quit_app)
         self.tray.setContextMenu(m)
+
+    def _open_github(self):
+        QDesktopServices.openUrl(QUrl("https://github.com/talhayksk/openmonster"))
 
     def _open_update_page(self):
         self.show_window()
@@ -2511,6 +2516,15 @@ class Main(QMainWindow):
             if i == 4:
                 self.nav_update_btn = b
         l.addStretch()
+
+        gh = QPushButton(" GitHub")
+        gh.setObjectName("ghost")
+        gh.setIcon(QIcon(_project_or_system("assets", "github.svg")))
+        gh.setIconSize(QSize(18, 18))
+        gh.setCursor(Qt.CursorShape.PointingHandCursor)
+        gh.setToolTip("GitHub deposunu aç: github.com/talhayksk/openmonster")
+        gh.clicked.connect(self._open_github)
+        l.addWidget(gh)
 
         self.autostart_cb = QCheckBox("Açılışta arka planda")
         self.autostart_cb.setChecked(autostart_enabled())
