@@ -93,7 +93,7 @@ class GuiModeTests(unittest.TestCase):
                      "builtin:performance", "builtin:gaming",
                      "builtin:eco", "builtin:office", "builtin:turbo"):
             self.assertIn(want, app.mode_cards)
-        self.assertEqual(app.profile_lbl.text(), "Mod: Son ayarlar")
+        self.assertEqual(app.profile_lbl.text(), "Son ayarlar")
         self.assertEqual(app.fan_slider.value(), 55)
         self.assertEqual((app.pl1_spin.value(), app.pl2_spin.value(),
                           app.pl4_spin.value()), (27, 27, 215))
@@ -106,16 +106,24 @@ class GuiModeTests(unittest.TestCase):
         app.helper.sent.clear()
         app._extras_apply()
         sent = [a for a, _t in app.helper.sent]
-        self.assertTrue(any(a[:2] == ["extras", "set"] and
-                            a[2] == "touchpad_toggle" for a in sent))
-        self.assertTrue(any(a[:2] == ["extras", "charge-profile"] for a in sent))
+        self.assertTrue(any(a[:2] == ["extras", "apply"] for a in sent))
+        apply_cmd = next(a for a in sent if a[:2] == ["extras", "apply"])
+        # fn_lock, super_key, touchpad_toggle, usb_powershare, ac_auto_boot, profil
+        self.assertEqual(len(apply_cmd), 8)
+        # Klavye boşta kapanma ve webcam güç kontrolleri mevcut.
+        self.assertTrue(hasattr(app, "kbd_timeout_combo"))
+        idx = app.kbd_timeout_combo.findData(5)
+        app.kbd_timeout_combo.setCurrentIndex(idx)
+        self.assertEqual(app.settings.get("kbd_idle_timeout_min"), 5)
+        self.assertIn("kbd_idle_timeout=300", app._build_autoprofile())
+        self.assertTrue(hasattr(app, "cam_power_btn"))
         app.close()
 
     def test_select_mode_writes_store_and_runtime(self):
         app = self._make_app()
         app.select_mode("builtin:gaming")
         self.assertEqual(app.mode_store["active"], "builtin:gaming")
-        self.assertEqual(app.profile_lbl.text(), "Mod: Oyun")
+        self.assertEqual(app.profile_lbl.text(), "Oyun")
         self.assertTrue(app.settings["manual_mode"])
         self.assertFalse(app.settings["auto_profiles"])
         self.assertEqual(app.last_settings["pl1_w"], 45)
@@ -156,14 +164,14 @@ class GuiModeTests(unittest.TestCase):
         with open(m.MODE_STATE_FILE, "w", encoding="utf-8") as f:
             json.dump(st, f)
         app._refresh_mode_ui()
-        self.assertEqual(app.profile_lbl.text(), "Mod: Otomatik → Dengeli")
+        self.assertEqual(app.profile_lbl.text(), "Otomatik → Dengeli")
         self.assertEqual(app.mode_cards["auto"][0].property("active"), "true")
         self.assertEqual(
             app.mode_cards["builtin:balanced"][0].property("resolved"), "true")
         # Otomatikten çıkınca son manuel moda döner.
         app._toggle_auto_profiles(False)
         self.assertEqual(app.mode_store["active"], "u:last-v1")
-        self.assertEqual(app.profile_lbl.text(), "Mod: Son ayarlar")
+        self.assertEqual(app.profile_lbl.text(), "Son ayarlar")
         app.close()
 
     def test_manual_setting_creates_last_mode_and_legacy_edit(self):
@@ -202,13 +210,12 @@ class GuiModeTests(unittest.TestCase):
 
     def test_copy_delete_reset_and_active_protection(self):
         app = self._make_app()
-        orig_q = m.QMessageBox.question
-        m.QMessageBox.question = staticmethod(
-            lambda *a, **k: m.QMessageBox.StandardButton.Yes)
+        orig_q = m.ask_confirm
+        m.ask_confirm = lambda *a, **k: True
         try:
             self._run_copy_delete_reset(app)
         finally:
-            m.QMessageBox.question = orig_q
+            m.ask_confirm = orig_q
             app.close()
 
     def _run_copy_delete_reset(self, app):
@@ -372,6 +379,23 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(app.helper.sent[0][0], ["preview", "clear"])
         app.close()
 
+
+
+    def test_editor_inline_validation_and_tab_summary(self):
+        app = self._make_app()
+        dlg = m.ModeEditorDialog(None, None, app.mode_store,
+                                 modelib.normalize_caps(app.mode_caps))
+        self.assertIn("ayar grubu seçilmedi", dlg.summary_lbl.text())
+        dlg.name.setText("Boş Mod")
+        self.assertFalse(dlg._validate())
+        self.assertTrue(dlg.error_lbl.isVisibleTo(dlg))
+        self.assertIn("hiçbir ayarı", dlg.error_lbl.text())
+        self.assertEqual(dlg.tabs.currentIndex(), 0)
+        dlg.grp_fan.setChecked(True)
+        self.assertIn("Fan", dlg.summary_lbl.text())
+        self.assertTrue(dlg._validate())
+        dlg.close()
+        app.close()
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

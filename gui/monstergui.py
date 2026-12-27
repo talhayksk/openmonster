@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.4.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.4.1 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -30,7 +30,7 @@ from PyQt6.QtCore import (
 )
 from PyQt6.QtGui import (
     QFont, QColor, QPainter, QPen, QIcon, QPixmap, QAction, QDesktopServices,
-    QKeySequence, QShortcut,
+    QKeySequence, QShortcut, QPalette, QFontMetrics,
 )
 from PyQt6.QtNetwork import (
     QNetworkAccessManager, QNetworkRequest, QNetworkReply,
@@ -56,7 +56,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.4.0"
+APP_VERSION = "1.4.1"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -76,13 +76,13 @@ BACKLIGHT_DIR = "/sys/class/backlight"
 KBD_CONFIG_FILE = "/etc/openmonster/kbd.conf"
 MODE_STATE_FILE = "/run/openmonster/state.json"
 EXTRA_SYSFS = (
-    ("fn_lock", "Fn tuş kilidi",
+    ("fn_lock", "Fn tuş davranışı kilidi (Fn+Esc)",
      "/sys/devices/platform/INOU0000:00/fn_lock",
      "Fn tuşu ile fonksiyon tuşları arasında geçiş kilidi."),
     ("super_key", "Süper / Windows tuşu",
      "/sys/devices/platform/INOU0000:00/super_key_enable",
      "Süper (Windows) tuşunu açar veya kapatır."),
-    ("touchpad_toggle", "Touchpad kısayolu (Fn)",
+    ("touchpad_toggle", "Fn touchpad kısayolu (dokunmatiği kapatmaz)",
      "/sys/devices/platform/INOU0000:00/touchpad_toggle_enable",
      "Uniwill sürücüsünün touchpad değiştirme işlevini açar/kapatır; "
      "dokunmatik yüzeyin kendisini değil, Fn değiştirme işlevini etkiler."),
@@ -192,6 +192,8 @@ C_BORDER = "#1e2736"
 C_TEXT = "#e6edf7"
 C_MUTED = "#8b98ab"
 C_ACCENT = "#4f8cff"
+C_ACCENT_FILL = "#2a63cf"
+C_ACCENT_FILL_HOVER = "#2f6fe0"
 C_OK = "#34d399"
 C_WARN = "#fbbf24"
 C_HOT = "#f87171"
@@ -399,7 +401,7 @@ def mode_caps_now():
     }
 
 
-def mode_color_icon(color, size=14):
+def mode_color_icon(color, icon="custom", size=18):
     c = QColor(color if isinstance(color, str) else "")
     if not c.isValid():
         c = QColor(C_ACCENT)
@@ -407,9 +409,53 @@ def mode_color_icon(color, size=14):
     pm.fill(Qt.GlobalColor.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setPen(Qt.PenStyle.NoPen)
-    p.setBrush(c)
-    p.drawEllipse(1, 1, size - 2, size - 2)
+    pen = QPen(c, max(1.6, size / 11.0), Qt.PenStyle.SolidLine,
+               Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin)
+    p.setPen(pen)
+    p.setBrush(Qt.BrushStyle.NoBrush)
+    s = size / 18.0
+    def L(x1, y1, x2, y2):
+        p.drawLine(int(round(x1 * s)), int(round(y1 * s)),
+                   int(round(x2 * s)), int(round(y2 * s)))
+    if icon == "eco":
+        p.drawArc(QRectF(3 * s, 4 * s, 12 * s, 9 * s), 200 * 16, 250 * 16)
+        L(4, 14, 14, 4)
+    elif icon == "office":
+        p.drawRoundedRect(QRectF(4 * s, 3 * s, 10 * s, 12 * s), 1.5 * s, 1.5 * s)
+        L(6, 6, 8, 6); L(10, 6, 12, 6); L(6, 9, 8, 9); L(10, 9, 12, 9)
+        L(9, 12, 9, 15)
+    elif icon == "balance":
+        L(9, 3, 9, 15); L(3, 6, 15, 6)
+        p.drawEllipse(QRectF(3 * s, 8 * s, 4 * s, 3 * s))
+        p.drawEllipse(QRectF(11 * s, 8 * s, 4 * s, 3 * s))
+    elif icon == "performance":
+        for x1, y1, x2, y2 in ((10, 2, 5, 10), (5, 10, 9, 10),
+                               (9, 10, 7, 16), (7, 16, 14, 8),
+                               (14, 8, 10, 8), (10, 8, 12, 2)):
+            L(x1, y1, x2, y2)
+    elif icon == "game":
+        p.drawRoundedRect(QRectF(2 * s, 5 * s, 14 * s, 8 * s), 4 * s, 4 * s)
+        L(5, 9, 8, 9); L(6.5, 7.5, 6.5, 10.5)
+        p.drawEllipse(QRectF(11 * s, 7.5 * s, 2 * s, 2 * s))
+    elif icon == "turbo":
+        L(4, 4, 10, 9); L(10, 9, 4, 14)
+        L(9, 4, 15, 9); L(15, 9, 9, 14)
+    elif icon == "code":
+        L(6, 5, 2.5, 9); L(2.5, 9, 6, 13)
+        L(12, 5, 15.5, 9); L(15.5, 9, 12, 13)
+        L(10, 4, 8, 14)
+    elif icon == "media":
+        L(5, 4, 5, 14); L(5, 4, 14, 9); L(14, 9, 5, 14)
+    elif icon == "auto":
+        p.drawArc(QRectF(3 * s, 3 * s, 12 * s, 12 * s), 40 * 16, 280 * 16)
+        L(12, 2.5, 15, 4); L(15, 4, 14, 7)
+    else:
+        for x1, y1, x2, y2 in ((9, 2.5, 11, 7), (11, 7, 16, 7),
+                               (16, 7, 12, 10.5), (12, 10.5, 14, 15.5),
+                               (14, 15.5, 9, 12.5), (9, 12.5, 4, 15.5),
+                               (4, 15.5, 6, 10.5), (6, 10.5, 2, 7),
+                               (2, 7, 7, 7), (7, 7, 9, 2.5)):
+            L(x1, y1, x2, y2)
     p.end()
     return QIcon(pm)
 
@@ -1265,12 +1311,14 @@ class ProfileDialog(QDialog):
 
     def _accept(self):
         if not self.name.text().strip():
-            QMessageBox.warning(self, "Profil", "Profil adı boş olamaz.")
+            show_message(self, "Profil", "Profil adı boş olamaz.",
+                         QMessageBox.Icon.Warning)
             return
         if self.fan_mode.currentData() == "curve":
             pts = self.curve.points()
             if len(pts) < 2:
-                QMessageBox.warning(self, "Profil", "Fan eğrisi en az 2 nokta içermeli.")
+                show_message(self, "Profil", "Fan eğrisi en az 2 nokta içermeli.",
+                             QMessageBox.Icon.Warning)
                 return
         self.accept()
 
@@ -1315,13 +1363,13 @@ class ModeEditorDialog(QDialog):
         ("custom", "Özel"),
     )
     EXTRA_ROWS = (
-        ("fn_lock", "Fn tuş kilidi",
-         "Fn tuşu ile fonksiyon tuşları arasında geçiş kilidi."),
+        ("fn_lock", "Fn tuş davranışı kilidi",
+         "Fn tuşu ile fonksiyon tuşları arasında geçiş kilidi (Fn+Esc)."),
         ("super_key", "Süper / Windows tuşu",
          "Süper (Windows) tuşunu açar veya kapatır."),
-        ("touchpad_toggle", "Touchpad kısayolu (Fn)",
-         "Uniwill sürücüsünün touchpad değiştirme işlevini açar/kapatır; "
-         "dokunmatik yüzeyin kendisini değil, Fn değiştirme işlevini etkiler."),
+        ("touchpad_toggle", "Fn touchpad kısayolu",
+         "Dokunmatiği kapatmaz; Uniwill sürücüsünün Fn ile touchpad "
+         "değiştirme işlevini açar/kapatır."),
         ("usb_powershare", "USB güç paylaşımı",
          "Bilgisayar kapalıyken USB bağlantılarına güç vermeyi açar/kapatır."),
         ("ac_auto_boot", "AC ile otomatik açılış",
@@ -1345,21 +1393,52 @@ class ModeEditorDialog(QDialog):
             "Otomatik mod kuralları" if self.rules_only
             else ("Modu düzenle" if self.mode_id else "Yeni mod"))
         self.setModal(True)
-        self.setMinimumSize(640, 700)
+        self.setMinimumSize(560, 460)
+        try:
+            scr = QApplication.primaryScreen().availableGeometry()
+            self.resize(min(740, max(600, int(scr.width() * 0.68))),
+                        min(640, max(440, int(scr.height() * 0.58))))
+        except Exception:
+            self.resize(700, 660)
+        self._preview_timer = None
+        self._preview_end = 0.0
 
         outer = QVBoxLayout(self)
+        self.error_lbl = QLabel("")
+        self.error_lbl.setProperty("error", "true")
+        self.error_lbl.setWordWrap(True)
+        self.error_lbl.hide()
+        outer.addWidget(self.error_lbl)
+        self.summary_lbl = None
         self.tabs = QTabWidget()
         outer.addWidget(self.tabs, 1)
         if not self.rules_only:
-            self._build_general_tab()
-            self._build_fan_tab()
-            self._build_power_tab()
-            self._build_cpu_tab()
-            self._build_display_tab()
-            self._build_keyboard_tab()
-            self._build_battery_tab()
-            self._build_extras_tab()
-        self._build_auto_tab()
+            self.summary_lbl = QLabel("")
+            self.summary_lbl.setObjectName("muted")
+            self.summary_lbl.setWordWrap(True)
+            outer.insertWidget(1, self.summary_lbl)
+            gen = self._build_general_tab()
+            self.tabs.addTab(gen, "Genel")
+            fan = self._build_fan_tab()
+            power = self._build_power_tab()
+            cpu = self._build_cpu_tab()
+            self.tabs.addTab(self._combined_page([fan, power, cpu]),
+                             "Performans")
+            disp = self._build_display_tab()
+            kbd = self._build_keyboard_tab()
+            self.tabs.addTab(self._combined_page([disp, kbd]), "Görüntü")
+            bat = self._build_battery_tab()
+            ext = self._build_extras_tab()
+            self.tabs.addTab(self._combined_page([bat, ext]), "Sistem")
+            for chk in (self.grp_fan, self.grp_power, self.grp_cpu,
+                        self.grp_display, self.grp_keyboard,
+                        self.grp_battery, self.grp_extras):
+                chk.toggled.connect(self._update_inclusion_summary)
+            self._update_inclusion_summary()
+        self.tabs.addTab(self._build_auto_tab(), "Otomatik kurallar")
+        if self.rules_only:
+            self.tabs.tabBar().hide()
+            self.tabs.setDocumentMode(True)
         if start_tab is not None and 0 <= int(start_tab) < self.tabs.count():
             self.tabs.setCurrentIndex(int(start_tab))
 
@@ -1373,7 +1452,7 @@ class ModeEditorDialog(QDialog):
         brow = QHBoxLayout()
         if not self.rules_only and self.preview_callback is not None:
             self.preview_btn = QPushButton("Test et (60 sn)")
-            self.preview_btn.setObjectName("ghost")
+            self.preview_btn.setObjectName("secondary")
             self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
             self.preview_btn.setToolTip(
                 "Kaydetmeden önce bu modun ayarlarını 60 saniye dene; "
@@ -1387,6 +1466,52 @@ class ModeEditorDialog(QDialog):
             self.name.setFocus()
 
     # ---- ortak yardımcılar ----
+    def _combined_page(self, pages):
+        inner = QWidget()
+        il = QVBoxLayout(inner)
+        il.setContentsMargins(4, 4, 4, 4)
+        il.setSpacing(10)
+        for page in pages:
+            il.addWidget(page)
+        il.addStretch()
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setWidget(inner)
+        return sa
+
+    def _update_inclusion_summary(self, *_args):
+        if self.summary_lbl is None or self.rules_only:
+            return
+        items = []
+        for chk, label in (
+            (self.grp_fan, "Fan"), (self.grp_power, "Güç"),
+            (self.grp_cpu, "CPU"), (self.grp_display, "Ekran"),
+            (self.grp_keyboard, "Klavye"), (self.grp_battery, "Batarya"),
+            (self.grp_extras, "Ekstralar"),
+        ):
+            if chk.isChecked():
+                items.append(label)
+        self.summary_lbl.setText(
+            "Bu modun içeriği: " + (", ".join(items) if items else
+                                    "henüz ayar grubu seçilmedi"))
+
+    def _tab_for_group(self, group):
+        return {
+            "general": 0, "fan": 1, "power": 1, "cpu": 1,
+            "display": 2, "keyboard": 2, "battery": 3, "extras": 3,
+            "auto": 4,
+        }.get(group, 0)
+
+    def _show_error(self, text, group=None, widget=None):
+        self.error_lbl.setText(text)
+        self.error_lbl.show()
+        if group is not None:
+            self.tabs.setCurrentIndex(self._tab_for_group(group))
+        if widget is not None:
+            widget.setFocus()
+        return False
+
     def _group_tab(self, title, checked):
         page = QWidget()
         lay = QVBoxLayout(page)
@@ -1417,7 +1542,7 @@ class ModeEditorDialog(QDialog):
         return None
 
     def _update_color_btn(self, btn, color, text=None):
-        btn.setIcon(mode_color_icon(color))
+        btn.setIcon(mode_color_icon(color, self.icon_combo.currentData() if hasattr(self, "icon_combo") else "custom", 18))
         btn.setText(text or color)
 
     # ---- sekmeler ----
@@ -1447,12 +1572,14 @@ class ModeEditorDialog(QDialog):
         self.color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self._update_color_btn(self.color_btn, self._color)
         self.color_btn.clicked.connect(self._pick_color_clicked)
+        self.icon_combo.currentIndexChanged.connect(
+            lambda _i: self._update_color_btn(self.color_btn, self._color))
         form.addRow("Renk", self.color_btn)
         tags = self.original.get("tags") if isinstance(self.original.get("tags"), list) else []
         self.tags_edit = QLineEdit(", ".join(tags))
         self.tags_edit.setPlaceholderText("virgülle en fazla 4 etiket")
         form.addRow("Etiketler", self.tags_edit)
-        self.tabs.addTab(page, "Genel")
+        return page
 
     def _pick_color_clicked(self):
         new = self._pick_color(self._color, "Mod rengi seç")
@@ -1484,7 +1611,7 @@ class ModeEditorDialog(QDialog):
                                 "70 °C üstünde güvenlik için en az %40 fan zorunludur."))
         self.fan_mode.currentIndexChanged.connect(self._sync_fan_mode)
         self._sync_fan_mode()
-        self.tabs.addTab(page, "Fan")
+        return page
 
     def _sync_fan_mode(self):
         md = self.fan_mode.currentData()
@@ -1531,7 +1658,7 @@ class ModeEditorDialog(QDialog):
         bl.addWidget(self._hint(
             f"Kapalı bırakılan alanlara dokunulmaz. Bu makinede güvenli üst sınırlar: "
             f"PL1/PL2 {max1} W, PL4 {max4} W."))
-        self.tabs.addTab(page, "Güç")
+        return page
 
     def _build_cpu_tab(self):
         cpu = self.original.get("cpu") if isinstance(self.original.get("cpu"), dict) else None
@@ -1590,7 +1717,7 @@ class ModeEditorDialog(QDialog):
         bl.addWidget(self._hint("Çekirdek sayısı mantıksal CPU sayısıdır "
                                 f"(bu makinede {self.caps['logical_cpus']}); "
                                 "dahili modlarda önerilmez."))
-        self.tabs.addTab(page, "CPU")
+        return page
 
     def _build_display_tab(self):
         display = self.original.get("display") if isinstance(self.original.get("display"), dict) else None
@@ -1604,7 +1731,7 @@ class ModeEditorDialog(QDialog):
         self.display_spin.setValue(int(value or 100))
         form.addRow("Parlaklık", self.display_spin)
         bl.addLayout(form)
-        self.tabs.addTab(page, "Ekran")
+        return page
 
     def _build_keyboard_tab(self):
         kb = self.original.get("keyboard") if isinstance(self.original.get("keyboard"), dict) else None
@@ -1650,12 +1777,12 @@ class ModeEditorDialog(QDialog):
         bl.addWidget(self._hint(
             "Renk ve parlaklık iki klavye LED arayüzüne de (rgb + uniwill) "
             "senkron yazılır. Animasyonlar Klavye kartından yönetilir."))
-        self.tabs.addTab(page, "Klavye")
+        return page
 
     def _update_kbd_color_btn(self):
         r, g, b = self.kbd_color
         color = f"#{int(r):02x}{int(g):02x}{int(b):02x}"
-        self.kbd_color_btn.setIcon(mode_color_icon(color))
+        self.kbd_color_btn.setIcon(mode_color_icon(color, "custom", 16))
         self.kbd_color_btn.setText(color.upper())
 
     def _pick_kbd_color(self):
@@ -1681,7 +1808,7 @@ class ModeEditorDialog(QDialog):
         bl.addWidget(self._hint(
             "Pil şarj profili tuxedo_keyboard sürücüsü üzerinden uygulanır. "
             "Batarya şarj limiti (%) Kontroller sayfasındaki Batarya kartında kalır."))
-        self.tabs.addTab(page, "Batarya")
+        return page
 
     def _build_extras_tab(self):
         ex = self.original.get("extras") if isinstance(self.original.get("extras"), dict) else None
@@ -1703,9 +1830,9 @@ class ModeEditorDialog(QDialog):
         bl.addLayout(form)
         bl.addWidget(self._hint(
             "Dokunma seçilen ekstralara mod uygulanırken müdahale edilmez. "
-            "Touchpad kısayolu ayarı dokunmatik yüzeyi değil, Uniwill sürücüsünün "
-            "Fn touchpad değiştirme işlevini etkiler."))
-        self.tabs.addTab(page, "Ekstralar")
+            "Fn touchpad kısayolu ayarı dokunmatik yüzeyi değil, Uniwill "
+            "sürücüsünün Fn touchpad değiştirme işlevini etkiler."))
+        return page
 
     def _build_auto_tab(self):
         page = QWidget()
@@ -1713,8 +1840,9 @@ class ModeEditorDialog(QDialog):
         lay.setContentsMargins(16, 14, 16, 14)
         lay.setSpacing(10)
         lay.addWidget(self._hint(
-            "“Otomatik” mod seçiliyken AC, pil ve oyun durumuna göre hangi modun "
-            "uygulanacağını belirleyin. Oyun kuralı diğerlerinden önce gelir."))
+            "Buradaki kurallar tüm modlar için ortaktır: “Otomatik” mod "
+            "seçiliyken AC, pil ve oyun durumuna göre hangi modun uygulanacağını "
+            "belirler. Oyun kuralı diğerlerinden önce gelir."))
         auto = self.store.get("auto") if isinstance(self.store.get("auto"), dict) else {}
         rules = {r.get("when"): r for r in (auto.get("rules") or [])
                  if isinstance(r, dict)}
@@ -1742,42 +1870,51 @@ class ModeEditorDialog(QDialog):
             "Oyun algılama gamescope/wine/proton süreçlerine bakar; kısa süreli "
             "açılışlarda modun zıplamaması için 10 saniyelik bekleme uygulanır."))
         lay.addStretch()
-        self.tabs.addTab(page, "Otomatik")
+        return page
 
     # ---- doğrulama ve sonuç ----
     def _validate(self):
+        self.error_lbl.hide()
+        self.error_lbl.setText("")
         if self.rules_only:
             return True
         name = self.name.text().strip()
         if not name:
-            QMessageBox.warning(self, "Mod", "Mod adı boş olamaz.")
-            return False
+            return self._show_error("Mod adı boş olamaz.", "general", self.name)
         others = [m for m in self.store.get("modes", [])
                   if isinstance(m, dict) and m.get("id") != self.mode_id]
         if any(str(m.get("name", "")).casefold() == name.casefold()
                for m in others):
-            QMessageBox.warning(self, "Mod", f"'{name}' adlı bir mod zaten var.")
-            return False
+            return self._show_error(f"'{name}' adlı bir mod zaten var.",
+                                    "general", self.name)
+        groups = (self.grp_fan.isChecked(), self.grp_power.isChecked(),
+                  self.grp_cpu.isChecked(), self.grp_display.isChecked(),
+                  self.grp_keyboard.isChecked(), self.grp_battery.isChecked(),
+                  self.grp_extras.isChecked())
+        if not any(groups):
+            return self._show_error(
+                "Bu mod hiçbir ayarı değiştirmiyor. En az bir ayar grubu seçin.",
+                "general", self.grp_fan)
         if self.grp_fan.isChecked() and self.fan_mode.currentData() == "curve":
             if len(self.fan_curve.points()) < 2:
-                QMessageBox.warning(self, "Mod", "Fan eğrisi en az 2 nokta içermeli.")
-                return False
+                return self._show_error("Fan eğrisi en az 2 nokta içermeli.",
+                                        "fan", self.fan_curve)
         if self.grp_power.isChecked():
             if not any(c.isChecked() for c in self.power_checks.values()):
-                QMessageBox.warning(self, "Mod",
-                                    "Güç grubu açıkken en az bir limit seçin.")
-                return False
+                return self._show_error(
+                    "Güç grubu açıkken en az bir limit seçin.", "power",
+                    self.grp_power)
         if self.grp_keyboard.isChecked():
             if (not self.kbd_color_chk.isChecked()
                     and not self.kbd_brightness_chk.isChecked()):
-                QMessageBox.warning(self, "Mod",
-                                    "Klavye grubu açıkken renk veya parlaklık seçin.")
-                return False
+                return self._show_error(
+                    "Klavye grubu açıkken renk veya parlaklık seçin.",
+                    "keyboard", self.kbd_color_chk)
         if self.grp_extras.isChecked():
             if all(c.currentData() is None for c in self.extra_combos.values()):
-                QMessageBox.warning(self, "Mod",
-                                    "Ekstralar grubu açıkken en az bir ayar seçin.")
-                return False
+                return self._show_error(
+                    "Ekstralar grubu açıkken en az bir ayar seçin.",
+                    "extras", self.grp_extras)
         return True
 
     def _accept(self):
@@ -1789,20 +1926,24 @@ class ModeEditorDialog(QDialog):
             return
         if self.preview_callback is not None:
             self.preview_callback(self.mode_data())
-            if hasattr(self, "preview_btn"):
-                self.preview_btn.setText("Test et (60 sn) · yeniden gönder")
+            self._preview_end = time.monotonic() + 60
+            if self._preview_timer is None:
+                self._preview_timer = QTimer(self)
+                self._preview_timer.timeout.connect(self._update_preview_btn)
+            self._preview_timer.start(1000)
+            self._update_preview_btn()
 
-    def auto_data(self):
-        rules = []
-        for when in ("game", "ac", "bat"):
-            mid = self.auto_combos[when].currentData() or ""
-            if not mid:
-                continue
-            item = {"when": when, "mode": mid}
-            if when == "game":
-                item["on_battery"] = bool(self.auto_on_battery.isChecked())
-            rules.append(item)
-        return rules
+    def _update_preview_btn(self):
+        if not hasattr(self, "preview_btn"):
+            return
+        rem = int(self._preview_end - time.monotonic())
+        if rem <= 0:
+            if self._preview_timer:
+                self._preview_timer.stop()
+            self.preview_btn.setText("Test et (60 sn)")
+            return
+        self.preview_btn.setText(
+            f"Önizleme: {rem // 60}:{rem % 60:02d} kalan (yenile)")
 
     def mode_data(self):
         mode = copy.deepcopy(self.original) if self.original else {}
@@ -1935,7 +2076,7 @@ QLabel#brand {{
     letter-spacing: 1px;
 }}
 QLabel#brandsub {{
-    font-size: 10px;
+    font-size: 11px;
     color: {C_MUTED};
     letter-spacing: 2px;
 }}
@@ -1948,7 +2089,7 @@ QLabel#pageSub {{
     color: {C_MUTED};
 }}
 QLabel#cardTitle {{
-    font-size: 11px;
+    font-size: 12px;
     color: {C_MUTED};
     letter-spacing: 1px;
     font-weight: 600;
@@ -1959,7 +2100,25 @@ QLabel#bigValue {{
 }}
 QLabel#muted {{
     color: {C_MUTED};
-    font-size: 11px;
+    font-size: 12px;
+}}
+QLabel[error="true"] {{
+    color: #f87171;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QToolTip {{
+    background: #121826;
+    color: {C_TEXT};
+    border: 1px solid #2b3950;
+    padding: 4px 6px;
+}}
+QDialog, QMessageBox, QInputDialog, QColorDialog {{
+    background: {C_BG};
+    color: {C_TEXT};
+}}
+QMessageBox QLabel {{
+    color: {C_TEXT};
 }}
 QLabel#camPreview {{
     background: #070b12;
@@ -2014,15 +2173,26 @@ QPushButton#nav:checked {{
     color: #9cc2ff;
 }}
 QPushButton#primary {{
-    background: {C_ACCENT};
+    background: {C_ACCENT_FILL};
     color: #ffffff;
-    border: none;
+    border: 2px solid transparent;
     border-radius: 9px;
-    padding: 9px 18px;
+    padding: 8px 16px;
     font-weight: 600;
 }}
-QPushButton#primary:hover {{ background: #6a9dff; }}
+QPushButton#primary:hover {{ background: {C_ACCENT_FILL_HOVER}; }}
+QPushButton#primary:focus {{ border: 2px solid #9cc2ff; }}
 QPushButton#primary:disabled {{ background: #23314a; color: #6d7c93; }}
+QPushButton#secondary {{
+    background: #141d2c;
+    color: {C_TEXT};
+    border: 1px solid #2b3950;
+    border-radius: 9px;
+    padding: 8px 14px;
+    font-weight: 600;
+}}
+QPushButton#secondary:hover {{ background: #1b2638; border-color: {C_ACCENT}; }}
+QPushButton#secondary:disabled {{ background: #0d121b; color: #63718a; border-color: #1e2736; }}
 QPushButton#ghost {{
     background: transparent;
     color: {C_TEXT};
@@ -2052,7 +2222,7 @@ QPushButton#segS {{
 QPushButton#segS:hover {{ color: {C_TEXT}; border-color: #2b3950; }}
 QPushButton#modeCard {{
     text-align: left;
-    padding: 10px 12px;
+    padding: 10px 32px 10px 12px;
     border: 1px solid {C_BORDER};
     border-radius: 12px;
     background: #101722;
@@ -2078,6 +2248,25 @@ QScrollArea#modeStrip {{
 }}
 QWidget#modeStripBody {{
     background: transparent;
+}}
+QPushButton#cardMenu {{
+    background: transparent;
+    border: none;
+    border-radius: 7px;
+    color: {C_MUTED};
+    font-size: 14px;
+    font-weight: 700;
+    padding: 0px;
+}}
+QPushButton#cardMenu:hover {{
+    background: #1b2638;
+    color: {C_TEXT};
+}}
+QPushButton#modeCard:disabled, QPushButton#ghost:disabled,
+QPushButton#seg:disabled, QPushButton#segS:disabled {{
+    background: #0d121b;
+    color: #63718a;
+    border-color: #1e2736;
 }}
 QComboBox {{
     background: #0f1520;
@@ -2105,7 +2294,9 @@ QCheckBox::indicator {{
     background: #0f1520;
 }}
 QCheckBox::indicator:hover {{ border-color: {C_ACCENT}; }}
-QCheckBox::indicator:checked {{ background: {C_ACCENT}; border-color: {C_ACCENT}; }}
+QCheckBox::indicator:checked {{ background: {C_ACCENT_FILL}; border-color: {C_ACCENT_FILL}; }}
+QCheckBox::indicator:disabled {{ background: #0d121b; border-color: #26313f; }}
+QCheckBox::indicator:checked:disabled {{ background: #26313f; border-color: #2b3950; }}
 QPushButton#seg:hover {{ color: {C_TEXT}; }}
 QPushButton#seg:checked {{
     background: #1b2c49;
@@ -2135,7 +2326,39 @@ QSpinBox {{
     padding: 5px 8px;
     selection-background-color: {C_ACCENT};
 }}
-QSpinBox:focus {{ border-color: {C_ACCENT}; }}
+QSpinBox:focus {{ border-color: #9cc2ff; }}
+QComboBox:disabled, QSpinBox:disabled, QLineEdit:disabled,
+QPlainTextEdit:disabled {{
+    background: #0d121b;
+    color: #63718a;
+    border-color: #1e2736;
+}}
+QCheckBox:disabled, QLabel:disabled {{
+    color: #63718a;
+}}
+QSlider:disabled {{
+    color: #63718a;
+}}
+QSlider::groove:horizontal:disabled {{
+    background: #141b26;
+}}
+QSlider::sub-page:horizontal:disabled {{
+    background: #26313f;
+}}
+QSlider::handle:horizontal:disabled {{
+    background: #63718a;
+}}
+QAbstractButton:focus, QComboBox:focus, QCheckBox:focus, QSlider:focus,
+QTabBar::tab:focus {{
+    border: 2px solid #9cc2ff;
+}}
+QPushButton#nav:focus, QPushButton#ghost:focus, QPushButton#seg:focus,
+QPushButton#segS:focus, QPushButton#secondary:focus, QPushButton#cardMenu:focus {{
+    border: 2px solid #9cc2ff;
+}}
+QPushButton#modeCard:focus {{
+    border: 2px solid #9cc2ff;
+}}
 QPlainTextEdit {{
     background: #070b12;
     border: 1px solid {C_BORDER};
@@ -2165,7 +2388,14 @@ QScrollBar:vertical {{
 QScrollBar::handle:vertical {{
     background: #26313f; border-radius: 4px; min-height: 24px;
 }}
-QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; }}
+QScrollBar::add-line, QScrollBar::sub-line {{ height: 0; width: 0; }}
+QScrollBar:horizontal {{
+    background: transparent; height: 8px; margin: 2px;
+}}
+QScrollBar::handle:horizontal {{
+    background: #26313f; border-radius: 4px; min-width: 24px;
+}}
+QScrollBar::add-page, QScrollBar::sub-page {{ background: transparent; }}
 QLineEdit {{
     background: #0f1520;
     border: 1px solid {C_BORDER};
@@ -2221,12 +2451,69 @@ QDialogButtonBox QPushButton {{
 }}
 QDialogButtonBox QPushButton:hover {{ background: #171f2d; border-color: #2b3950; }}
 QDialogButtonBox QPushButton:default {{
-    background: {C_ACCENT};
+    background: {C_ACCENT_FILL};
     color: #ffffff;
-    border: none;
+    border: 2px solid transparent;
 }}
-QDialogButtonBox QPushButton:default:hover {{ background: #6a9dff; }}
+QDialogButtonBox QPushButton:default:hover {{ background: {C_ACCENT_FILL_HOVER}; }}
+QDialogButtonBox QPushButton:focus {{ border: 2px solid #9cc2ff; }}
+QDialog QPushButton#ghost {{ background: #141d2c; }}
 """
+
+
+def ask_confirm(parent, title, text, yes_text="Evet", no_text="Vazgeç"):
+    box = QMessageBox(parent)
+    box.setIcon(QMessageBox.Icon.Question)
+    box.setWindowTitle(title)
+    box.setText(text)
+    yes = box.addButton(yes_text, QMessageBox.ButtonRole.AcceptRole)
+    no = box.addButton(no_text, QMessageBox.ButtonRole.RejectRole)
+    box.setDefaultButton(no)
+    box.exec()
+    return box.clickedButton() is yes
+
+
+def show_message(parent, title, text, icon=QMessageBox.Icon.Information):
+    box = QMessageBox(parent)
+    box.setIcon(icon)
+    box.setWindowTitle(title)
+    box.setText(text)
+    box.addButton("Tamam", QMessageBox.ButtonRole.AcceptRole)
+    box.exec()
+
+
+def dark_palette():
+    pal = QPalette()
+    roles = {
+        QPalette.ColorRole.Window: C_BG,
+        QPalette.ColorRole.WindowText: C_TEXT,
+        QPalette.ColorRole.Base: "#0f1520",
+        QPalette.ColorRole.AlternateBase: C_CARD,
+        QPalette.ColorRole.Text: C_TEXT,
+        QPalette.ColorRole.Button: "#121826",
+        QPalette.ColorRole.ButtonText: C_TEXT,
+        QPalette.ColorRole.ToolTipBase: "#121826",
+        QPalette.ColorRole.ToolTipText: C_TEXT,
+        QPalette.ColorRole.PlaceholderText: C_MUTED,
+        QPalette.ColorRole.Highlight: C_ACCENT_FILL,
+        QPalette.ColorRole.HighlightedText: "#ffffff",
+        QPalette.ColorRole.BrightText: "#ffffff",
+        QPalette.ColorRole.Link: "#9cc2ff",
+        QPalette.ColorRole.Mid: C_BORDER,
+        QPalette.ColorRole.Dark: "#070b12",
+    }
+    for role, color in roles.items():
+        pal.setColor(role, QColor(color))
+    for role in (QPalette.ColorRole.WindowText, QPalette.ColorRole.Text,
+                 QPalette.ColorRole.ButtonText):
+        pal.setColor(QPalette.ColorGroup.Disabled, role, QColor("#63718a"))
+    return pal
+
+
+def apply_app_theme(app):
+    app.setStyle("Fusion")
+    app.setPalette(dark_palette())
+    app.setStyleSheet(QSS)
 
 
 class Gauge(QWidget):
@@ -2349,6 +2636,17 @@ class ProgressBar(QFrame):
         self.fill.resize(int(self.width() * self.pct / 100), 6)
 
 
+class ModeScrollArea(QScrollArea):
+    def wheelEvent(self, ev):
+        dy = ev.angleDelta().y()
+        if dy:
+            bar = self.horizontalScrollBar()
+            bar.setValue(bar.value() - dy // 2)
+            ev.accept()
+            return
+        super().wheelEvent(ev)
+
+
 class Card(QFrame):
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -2404,7 +2702,7 @@ class Helper(QProcess):
     def start_job(self):
         if self.state() != QProcess.ProcessState.NotRunning:
             return
-        self.app.set_root_status(None, "baglaniyor...")
+        self.app.set_root_status(None, "bağlanıyor…")
         self.app.log("Root yardimci baslatiliyor (sifre bir kez sorulur)...")
         self.buf = ""
         self.start("pkexec", [monsterctl_bin(), "helper"])
@@ -2414,7 +2712,7 @@ class Helper(QProcess):
         self.current = None
         self.app.set_root_status(False)
         self.app.log(f"Root yardimci kapandi (kod {code}). "
-                     "'Root'a baglan' ile tekrar deneyin.")
+                     "'Root'a bağlan' ile tekrar deneyin.")
         self.pending.clear()
 
     def _read(self):
@@ -2428,7 +2726,7 @@ class Helper(QProcess):
         if line == self.READY:
             self.active = True
             self.app.set_root_status(True)
-            self.app.log("Root baglantisi hazir — artik sifre sorulmayacak.")
+            self.app.log("Root bağlantısı hazır — artık şifre sorulmayacak.")
             self._next()
             return
         if line.startswith("EVENT "):
@@ -2491,6 +2789,8 @@ class Main(QMainWindow):
         self._last_mode_state_ts = None
         self._mode_apply_pending = False
         self._preview_active = False
+        self._preview_until_ts = None
+        self._preview_name = ""
         self._mode_shortcuts = []
         geo = self.settings.get("window_geometry")
         if isinstance(geo, str) and geo:
@@ -2563,16 +2863,17 @@ class Main(QMainWindow):
         head = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(0)
-        self.page_title = QLabel("Izleme")
+        self.page_title = QLabel("İzleme")
         self.page_title.setObjectName("pageTitle")
-        self.page_sub = QLabel("Canli durum — 2 saniyede bir yenilenir")
+        self.page_sub = QLabel("Canlı durum — 2 saniyede bir yenilenir")
         self.page_sub.setObjectName("pageSub")
         titles.addWidget(self.page_title)
         titles.addWidget(self.page_sub)
         head.addLayout(titles)
         head.addStretch()
-        self.profile_lbl = QLabel("Profil: —")
-        self.profile_lbl.setObjectName("muted")
+        self.profile_lbl = QLabel("Mod: —")
+        self.profile_lbl.setObjectName("pillInfo")
+        self.profile_lbl.setToolTip("Etkin mod; İzleme sayfasındaki kartlardan değiştirebilirsiniz.")
         head.addWidget(self.profile_lbl)
         self.pill = QLabel("● Root pasif")
         self.pill.setObjectName("pillBad")
@@ -2660,6 +2961,13 @@ class Main(QMainWindow):
         self.toast_lbl.raise_()
         self._toast_timer.start(1800)
 
+    def showEvent(self, ev):
+        super().showEvent(ev)
+        if not getattr(self, "_mode_initial_scroll_done", False):
+            self._mode_initial_scroll_done = True
+            QTimer.singleShot(160, self._scroll_mode_into_view)
+            QTimer.singleShot(650, self._scroll_mode_into_view)
+
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
         if getattr(self, "toast_lbl", None) and self.toast_lbl.isVisible():
@@ -2734,7 +3042,13 @@ class Main(QMainWindow):
         cap = rread(BAT + "/capacity")
         parts = []
         active_id = self.mode_store.get("active", modelib.AUTO_ID)
-        mode_name = "Otomatik" if active_id == modelib.AUTO_ID else self._mode_name(active_id)
+        if active_id == modelib.AUTO_ID:
+            st = self._read_mode_state()
+            res = (st.get("resolved") if isinstance(st, dict)
+                   and st.get("active") == modelib.AUTO_ID else None)
+            mode_name = ("Otomatik → " + (self._mode_name(res) or res)) if res else "Otomatik"
+        else:
+            mode_name = self._mode_name(active_id) or active_id
         if mode_name:
             parts.append(f"Mod {mode_name}")
         if c is not None:
@@ -2759,14 +3073,42 @@ class Main(QMainWindow):
         m.addAction("Kontrol merkezini aç", self.show_window)
         m.addAction("Root bağlantısını kur / yenile", self.helper.start_job)
         m.addSeparator()
+
+        mm = m.addMenu("Modlar")
+        active_id = self.mode_store.get("active", modelib.AUTO_ID)
+        auto_act = mm.addAction("Otomatik")
+        auto_act.setCheckable(True)
+        auto_act.setChecked(active_id == modelib.AUTO_ID)
+        auto_act.triggered.connect(lambda _=False: self.select_mode(modelib.AUTO_ID))
+        mm.addSeparator()
+        idx = 0
+        for mode in self.mode_store.get("modes", []):
+            mid = mode.get("id")
+            if not mid:
+                continue
+            label = mode.get("name", "Mod")
+            if idx < 9:
+                label += f"\tCtrl+Alt+{idx + 1}"
+            idx += 1
+            act = mm.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(active_id == mid)
+            act.triggered.connect(
+                lambda _=False, mode_id=mid: self.select_mode(mode_id))
+            mm.addAction(act)
+        m.addAction("EC otomatik fan", self.fan_ec_auto)
+        m.addSeparator()
         m.addAction("RAM temizle", self.tray_clean_ram)
         m.addAction("Sistem temizle", self.tray_clean_system)
 
         km = m.addMenu("Klavye rengi")
+        cur_color = list(self.kbd.get("color", [255, 255, 255]))
         for name, rgb in (("Beyaz", (255, 255, 255)), ("Mavi", (0, 80, 255)),
                           ("Yeşil", (0, 255, 0)), ("Kırmızı", (255, 40, 40)),
                           ("Turkuaz", (0, 220, 255)), ("Mor", (200, 0, 255))):
             act = km.addAction(self._color_icon(QColor(*rgb)), name)
+            act.setCheckable(True)
+            act.setChecked(cur_color == list(rgb))
             act.triggered.connect(
                 lambda _=False, r=rgb[0], g=rgb[1], b=rgb[2], nm=name:
                 self.set_kbd_color(r, g, b, nm, tray=True))
@@ -2777,30 +3119,12 @@ class Main(QMainWindow):
         labels = ("Gökkuşağı", "Nefes", "Kalp atışı", "Ateş", "Renk geçişi", "Çakar")
         for label, mode in zip(labels, self.ANIM_MODES):
             act = am.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(bool(self._anim_timer and self.kbd_animation == mode))
             act.triggered.connect(lambda _=False, md=mode, lb=label:
                                   self._start_anim(md, lb))
         am.addSeparator()
         am.addAction("Durdur", lambda: self._stop_anim())
-
-        mm = m.addMenu("Modlar")
-        active_id = self.mode_store.get("active", modelib.AUTO_ID)
-        auto_act = mm.addAction("Otomatik")
-        auto_act.setCheckable(True)
-        auto_act.setChecked(active_id == modelib.AUTO_ID)
-        auto_act.triggered.connect(lambda _=False: self.select_mode(modelib.AUTO_ID))
-        mm.addSeparator()
-        for mode in self.mode_store.get("modes", []):
-            mid = mode.get("id")
-            if not mid:
-                continue
-            act = mm.addAction(mode.get("name", "Mod"))
-            act.setCheckable(True)
-            act.setChecked(active_id == mid)
-            act.triggered.connect(
-                lambda _=False, mode_id=mid: self.select_mode(mode_id))
-            mm.addAction(act)
-        mm.addSeparator()
-        mm.addAction("Fanı EC otomatiğine al", self.fan_ec_auto)
 
         awm = m.addMenu("Ekranı açık tut")
         for label, mins in (("30 dakika", 30), ("1 saat", 60),
@@ -2845,16 +3169,16 @@ class Main(QMainWindow):
         self._rebuild_tray_menu()
 
     def _about(self):
-        QMessageBox.information(
+        show_message(
             self, f"{APP_NAME} hakkında",
             f"<b>{APP_NAME}</b> v{APP_VERSION}<br>"
             "Monster/Uniwill laptoplar için Linux kontrol merkezi.<br><br>"
             "Fan, klavye RGB, batarya limiti, CPU güç limitleri, webcam, sistem "
             "temizliği ve GitHub güncellemeleri tek yerden.<br><br>"
-            "Profil 2.0: fan eğrisi, AC/pil otomasyonu, CPU governor/EPP, "
-            "maksimum frekans, çekirdek sayısı ve ekran parlaklığı.<br><br>"
+            "Modlar: fan, güç limitleri, CPU, ekran, klavye, pil şarj profili ve "
+            "sistem ekstralarını tek tıkla uygulayan kartlar (Ctrl+Alt+1–9).<br><br>"
             "Kalıcı ayarlar: root servisi açılışta ve AC/pil değişiminde "
-            "fan, güç, ekran, CPU ve webcam ayarlarını otomatik uygular.<br><br>"
+            "seçili modu otomatik uygular.<br><br>"
             f"<a href='https://github.com/talhayksk/openmonster'>"
             "github.com/talhayksk/openmonster</a>")
 
@@ -3314,7 +3638,7 @@ class Main(QMainWindow):
             if btn is not None and not btn.isChecked():
                 btn.setChecked(True)
         self.page_title.setText(
-            ["Izleme", "Kontroller", "Sistem", "Temizlik", "Güncelleme",
+            ["İzleme", "Kontroller", "Sistem", "Temizlik", "Güncelleme",
              "Çıktı"][idx])
         self.page_sub.setText([
             "Canlı durum — 2 saniyede bir yenilenir",
@@ -3367,7 +3691,9 @@ class Main(QMainWindow):
             parts.append(f"{power['pl1_w']} W")
         cpu = mode.get("cpu")
         if isinstance(cpu, dict) and cpu.get("governor"):
-            parts.append(str(cpu["governor"]))
+            gov = str(cpu["governor"])
+            parts.append({"powersave": "Düşük güç",
+                          "performance": "Performans"}.get(gov, gov))
         return " · ".join(parts) if parts else "Seçili ayarlar"
 
     def _read_mode_state(self):
@@ -3379,13 +3705,13 @@ class Main(QMainWindow):
             return None
 
     def _mode_strip(self):
-        sa = QScrollArea()
+        sa = ModeScrollArea()
         sa.setObjectName("modeStrip")
         sa.setWidgetResizable(True)
         sa.setFrameShape(QFrame.Shape.NoFrame)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
         sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        sa.setFixedHeight(114)
+        sa.setFixedHeight(100)
         body = QWidget()
         body.setObjectName("modeStripBody")
         lay = QHBoxLayout(body)
@@ -3394,6 +3720,8 @@ class Main(QMainWindow):
         self.mode_strip_layout = lay
         self.mode_strip = sa
         self.mode_strip_body = body
+        self.mode_group = QButtonGroup(self)
+        self.mode_group.setExclusive(True)
         sa.setWidget(body)
         self._rebuild_mode_cards()
         return sa
@@ -3402,6 +3730,9 @@ class Main(QMainWindow):
         lay = getattr(self, "mode_strip_layout", None)
         if lay is None:
             return
+        if hasattr(self, "mode_group"):
+            for old in self.mode_group.buttons():
+                self.mode_group.removeButton(old)
         while lay.count():
             item = lay.takeAt(0)
             w = item.widget()
@@ -3415,31 +3746,59 @@ class Main(QMainWindow):
                 continue
             b = QPushButton()
             b.setObjectName("modeCard")
+            b.setCheckable(True)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedSize(224, 86)
-            b.setIcon(mode_color_icon(mode.get("color", C_ACCENT)))
-            b.setIconSize(QSize(14, 14))
+            b.setFixedSize(236, 82)
+            b.setIcon(mode_color_icon(mode.get("color", C_ACCENT),
+                                      mode.get("icon", "custom"), 18))
+            b.setIconSize(QSize(18, 18))
             b.clicked.connect(
                 lambda _=False, mode_id=mid: self.select_mode(mode_id))
             b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
             b.customContextMenuRequested.connect(
                 lambda pos, mode_id=mid, btn=b:
                 self._mode_card_menu(mode_id, btn.mapToGlobal(pos)))
+            self.mode_group.addButton(b)
+            menu_btn = QPushButton("⋯", b)
+            menu_btn.setObjectName("cardMenu")
+            menu_btn.setFixedSize(24, 24)
+            menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            menu_btn.setToolTip("Mod menüsü: düzenle, kopyala, sil")
+            menu_btn.setAccessibleName(f"Mod menüsü: {mode.get('name', mid)}")
+            menu_btn.move(236 - 29, 5)
+            menu_btn.clicked.connect(
+                lambda _=False, mode_id=mid, mb=menu_btn:
+                self._mode_card_menu(mode_id, mb.mapToGlobal(mb.rect().bottomLeft())))
             lay.addWidget(b)
             self.mode_cards[mid] = (b, mode)
         add_btn = QPushButton("+ Yeni mod\nTüm ayarları tek modda topla")
         add_btn.setObjectName("modeCard")
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_btn.setFixedSize(224, 86)
-        add_btn.setIcon(mode_color_icon("#64748b"))
-        add_btn.setIconSize(QSize(14, 14))
+        add_btn.setFixedSize(236, 82)
+        add_btn.setIcon(mode_color_icon("#64748b", "custom", 18))
+        add_btn.setIconSize(QSize(18, 18))
         add_btn.setToolTip("Yeni bir mod oluştur ve ana sayfaya ekle")
+        add_btn.setAccessibleName("Yeni mod oluştur")
         add_btn.clicked.connect(lambda _=False: self._open_mode_editor(None))
         lay.addWidget(add_btn)
         self.mode_add_btn = add_btn
         lay.addStretch(1)
         self._rebuild_mode_shortcuts()
         self._refresh_mode_ui()
+        QTimer.singleShot(80, self._scroll_mode_into_view)
+
+    def _scroll_mode_into_view(self, mode_id=None):
+        if not hasattr(self, "mode_strip"):
+            return
+        mid = mode_id or self.mode_store.get("active", modelib.AUTO_ID)
+        item = self.mode_cards.get(mid)
+        if not item:
+            return
+        btn = item[0]
+        bar = self.mode_strip.horizontalScrollBar()
+        view = self.mode_strip.viewport().width()
+        target = btn.x() - max(0, (view - btn.width()) // 2)
+        bar.setValue(max(0, min(bar.maximum(), target)))
 
     def _refresh_mode_ui(self):
         store = self.mode_store
@@ -3480,13 +3839,33 @@ class Main(QMainWindow):
             if mid == "auto" and active == "auto" and resolved_id:
                 title += " → " + (self._mode_name(resolved_id) or resolved_id)
             summary = self._mode_summary(mode)
-            if len(summary) > 40:
-                summary = summary[:39] + "…"
+            fm = QFontMetrics(btn.font())
+            maxw = 168
+            title = fm.elidedText(title, Qt.TextElideMode.ElideRight, maxw)
+            summary = fm.elidedText(summary, Qt.TextElideMode.ElideRight, maxw)
             btn.setText(f"{title}\n{summary}")
-            tip = mode.get("description") or name
+            btn.blockSignals(True)
+            btn.setChecked(is_active)
+            btn.blockSignals(False)
+            idx = next((i for i, m in enumerate(self.mode_store.get("modes", []))
+                        if m.get("id") == mid), None)
+            shortcut = f"Ctrl+Alt+{idx + 1}" if idx is not None and idx < 9 else ""
+            tip_parts = [mode.get("description") or name]
             if mid == "auto":
-                tip += "\nKurallar: " + self._mode_summary(mode)
+                tip_parts.append("Kurallar: " + self._mode_summary(mode))
+            tip_parts.append("Sağ tık veya ⋯: düzenle, kopyala, sil")
+            if shortcut:
+                tip_parts.append(f"{shortcut}: bu modu uygula")
+            tip = "\n".join(tip_parts)
             btn.setToolTip(tip)
+            acc_desc = f"{summary}."
+            if is_active:
+                acc_desc += " Şu an seçili."
+            if is_resolved:
+                acc_desc += " Otomatik mod tarafından seçiliyor."
+            acc_desc += " Menü için Sağ tık veya ⋯."
+            btn.setAccessibleName(f"Mod: {name}")
+            btn.setAccessibleDescription(acc_desc)
             btn.setProperty("active", "true" if is_active else "false")
             btn.setProperty("resolved", "true" if is_resolved else "false")
             btn.style().unpolish(btn)
@@ -3495,10 +3874,38 @@ class Main(QMainWindow):
         if active == "auto":
             rn = self._mode_name(resolved_id) if resolved_id else None
             self.profile_lbl.setText(
-                f"Mod: Otomatik → {rn}" if rn else "Mod: Otomatik")
+                f"Otomatik → {rn}" if rn else "Otomatik")
         else:
-            self.profile_lbl.setText(
-                f"Mod: {self._mode_name(active) or '—'}")
+            self.profile_lbl.setText(f"{self._mode_name(active) or '—'}")
+        if hasattr(self, "mode_status_lbl"):
+            active_name = ("Otomatik → " + (self._mode_name(resolved_id) or "?")) \
+                if active == "auto" else (self._mode_name(active) or active)
+            hint = "  ·  Karta tıkla: uygula · Sağ tık / ⋯: düzenle · Ctrl+Alt+1–9"
+            if self._preview_active and self._preview_until_ts:
+                rem = int(self._preview_until_ts - time.time())
+                if rem <= 0:
+                    self._preview_active = False
+                    self._preview_until_ts = None
+                    self._preview_name = ""
+                    rem = 0
+                    st_txt = f"Önizleme süresi doldu; kayıtlı mod: {active_name}"
+                else:
+                    st_txt = (f"Önizleme: {self._preview_name or active_name} • "
+                              f"kalan {rem // 60}:{rem % 60:02d}")
+            elif self._mode_apply_pending:
+                st_txt = f"Mod uygulanıyor: {active_name}…"
+            elif errors:
+                st_txt = "Kısmen uygulandı: " + "; ".join(str(e) for e in errors[:2])
+            elif isinstance(state, dict) and state.get("active") == active:
+                ts = state.get("ts")
+                try:
+                    stamp = time.strftime("%H:%M", time.localtime(int(ts)))
+                except (TypeError, ValueError, OSError):
+                    stamp = ""
+                st_txt = f"✓ {active_name} uygulandı" + (f" • {stamp}" if stamp else "")
+            else:
+                st_txt = f"Seçili mod: {active_name}"
+            self.mode_status_lbl.setText(st_txt + hint)
         if hasattr(self, "auto_profile_cb"):
             self.auto_profile_cb.blockSignals(True)
             self.auto_profile_cb.setChecked(active == "auto")
@@ -3576,16 +3983,22 @@ class Main(QMainWindow):
             return
         payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
         self._preview_active = True
+        self._preview_until_ts = time.time() + 60
+        self._preview_name = normalized.get("name", "Mod")
         self.log(f"Mod önizleme: {normalized.get('name', 'Mod')} (60 sn)")
         self.run_root(["preview", payload, "60"], "Mod önizleme (60 sn)")
         self.toast(f"60 sn deneme: {normalized.get('name', 'Mod')}", ok=True)
+        self._refresh_mode_ui()
 
     def _clear_mode_preview(self):
         if not self._preview_active:
             return
         self._preview_active = False
+        self._preview_until_ts = None
+        self._preview_name = ""
         self.run_root(["preview", "clear"])
         self.log("Mod önizlemesi temizlendi.")
+        self._refresh_mode_ui()
 
     def _persist_modes_store(self, apply_active=False, toast_text=None):
         caps = mode_caps_now()
@@ -3665,6 +4078,9 @@ class Main(QMainWindow):
         self._persist_modes_store(
             apply_active=affects,
             toast_text=f"Mod kaydedildi: {new_mode.get('name', 'Mod')}")
+        if new_mode.get("id"):
+            QTimer.singleShot(50, lambda mid=new_mode["id"]:
+                              self._scroll_mode_into_view(mid))
 
     def _open_auto_rules_editor(self):
         self._open_mode_editor(rules_only=True)
@@ -3717,12 +4133,21 @@ class Main(QMainWindow):
         if self.mode_store.get("active") == mode_id:
             self.toast("Etkin mod silinemez; önce başka bir mod seçin", ok=False)
             return
-        ans = QMessageBox.question(
-            self, "Modu sil",
-            f"'{mode.get('name', mode_id)}' modu silinsin mi?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if ans != QMessageBox.StandardButton.Yes:
+        rules = [r for r in (self.mode_store.get("auto") or {}).get("rules", [])
+                 if r.get("mode") == mode_id]
+        effect = ""
+        if rules:
+            when_labels = {"ac": "AC takılıyken", "bat": "Pilde",
+                           "game": "Oyun çalışırken"}
+            defaults = {"ac": "Dengeli", "bat": "Güç Tasarrufu", "game": "Oyun"}
+            parts = [f"{when_labels.get(r.get('when'), r.get('when'))} → "
+                     f"{defaults.get(r.get('when'), 'varsayılan mod')}"
+                     for r in rules]
+            effect = ("\n\nOtomatik modda bu moda bağlı kurallar varsayılana "
+                      "dönecek:\n• " + "\n• ".join(parts))
+        if not ask_confirm(self, "Modu sil",
+                           f"'{mode.get('name', mode_id)}' modu silinsin mi?{effect}",
+                           "Sil", "Vazgeç"):
             return
         self.mode_store["modes"] = [
             m for m in self.mode_store.get("modes", [])
@@ -3751,6 +4176,12 @@ class Main(QMainWindow):
         default = next((copy.deepcopy(m) for m in modelib.BUILTIN_MODES
                         if m.get("id") == mode_id), None)
         if default is None:
+            return
+        if not ask_confirm(
+                self, "Modu sıfırla",
+                f"'{mode.get('name', mode_id)}' yerleşik modunun özelleştirmeleri "
+                "silinecek ve varsayılan ayarlarına dönecek. Devam edilsin mi?",
+                "Sıfırla", "Vazgeç"):
             return
         caps = mode_caps_now()
         default = modelib.normalize_mode(default, caps, set())
@@ -3821,8 +4252,12 @@ class Main(QMainWindow):
         content.setObjectName("pageBody")
         l = QVBoxLayout(content)
         l.setContentsMargins(0, 0, 0, 0)
-        l.setSpacing(14)
+        l.setSpacing(12)
         l.addWidget(self._mode_strip())
+        self.mode_status_lbl = QLabel("Seçili mod yükleniyor…")
+        self.mode_status_lbl.setObjectName("muted")
+        self.mode_status_lbl.setWordWrap(True)
+        l.addWidget(self.mode_status_lbl)
 
         grid = QGridLayout()
         grid.setSpacing(14)
@@ -3942,65 +4377,22 @@ class Main(QMainWindow):
         h = QHBoxLayout()
         h.addWidget(self.fan_val)
         h.addStretch()
-        b1 = QPushButton("Uygula")
+        b1 = QPushButton("Fanı uygula")
         b1.setObjectName("primary")
         b1.setCursor(Qt.CursorShape.PointingHandCursor)
+        b1.setAccessibleName("Fan hızını uygula")
         b1.clicked.connect(self.fan_apply)
-        b2 = QPushButton("Otomatik (EC)")
+        b2 = QPushButton("EC otomatik fan")
         b2.setObjectName("ghost")
         b2.setCursor(Qt.CursorShape.PointingHandCursor)
+        b2.setToolTip("Fanı EC'nin kendi sıcaklık eğrisine bırakır (mod seçimini değiştirmez).")
         b2.clicked.connect(self.fan_ec_auto)
         h.addWidget(b2)
         h.addWidget(b1)
         fl.addLayout(h)
-        fl.addWidget(self._hint("Manuel modda %30 altına inmek ısınma riski taşır."))
-        prof = QHBoxLayout()
-        prof.setSpacing(8)
-        self.profile_combo = QComboBox()
-        self.profile_combo.setSizePolicy(QSizePolicy.Policy.Expanding,
-                                         QSizePolicy.Policy.Fixed)
-        self.profile_combo.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-        self.profile_combo.customContextMenuRequested.connect(self._profile_menu)
-        prof.addWidget(self.profile_combo, 1)
-        self._rebuild_profile_buttons()
-        applyp = QPushButton("Uygula")
-        applyp.setObjectName("segS")
-        applyp.setCursor(Qt.CursorShape.PointingHandCursor)
-        applyp.setToolTip("Seçili profili uygula")
-        applyp.clicked.connect(self._apply_selected_profile)
-        prof.addWidget(applyp)
-        addp = QPushButton("＋")
-        addp.setObjectName("segS")
-        addp.setFixedWidth(32)
-        addp.setCursor(Qt.CursorShape.PointingHandCursor)
-        addp.setToolTip("Yeni fan profili ekle")
-        addp.clicked.connect(self._add_profile)
-        prof.addWidget(addp)
-        morep = QPushButton("⋯")
-        morep.setObjectName("segS")
-        morep.setFixedWidth(32)
-        morep.setCursor(Qt.CursorShape.PointingHandCursor)
-        morep.setToolTip("Seçili profili düzenle / sil")
-        morep.clicked.connect(self._profile_menu)
-        prof.addWidget(morep)
-        resetp = self._reset_btn(self.reset_profiles, "Profilleri varsayılanlara döndür")
-        resetp.setText("↺")
-        resetp.setFixedWidth(32)
-        prof.addWidget(resetp)
-        fl.addLayout(prof)
-        self.auto_profile_cb = QCheckBox("Açılışta ve AC/pilde otomatik uygula")
-        self.auto_profile_cb.setToolTip("Root servisi kuruluysa bilgisayar açılışında, "
-                                        "AC/pil değişiminde ve webcam ayarlarında "
-                                        "kaydedilmiş ayarları uygular.")
-        self.auto_profile_cb.setChecked(bool(self.settings.get("auto_profiles", True)))
-        self.auto_profile_cb.toggled.connect(self._toggle_auto_profiles)
-        fl.addWidget(self.auto_profile_cb)
-        hint = self._hint("Fiziksel profil tuşu profiller arasında dolaşır. "
-                          "Profil listesine sağ tıklayarak düzenleyebilirsiniz. "
-                          "Eğri profilleri 70 °C üstünde en az %40 fan uygular. "
-                          "Ayarlar kaydedilir; “monster-ctrl-profile” servisi "
-                          "açılışta ve AC/pil değişiminde otomatik uygular.")
-        fl.addWidget(hint)
+        fl.addWidget(self._hint(
+            "Manuel modda %30 altına inmek ısınma riski taşır. Fan, güç, CPU ve "
+            "ekranı birlikte uygulamak için İzleme sayfasındaki mod kartlarını kullanın."))
         self.fan_slider.valueChanged.connect(lambda v: self.fan_val.setText(f"%{v}"))
         grid.addWidget(fan, 0, 0)
 
@@ -4026,9 +4418,10 @@ class Main(QMainWindow):
         hh = QHBoxLayout()
         hh.addWidget(self.kb_val)
         hh.addStretch()
-        kb_apply = QPushButton("Parlaklık")
+        kb_apply = QPushButton("Parlaklığı uygula")
         kb_apply.setObjectName("primary")
         kb_apply.setCursor(Qt.CursorShape.PointingHandCursor)
+        kb_apply.setAccessibleName("Klavye parlaklığını uygula")
         kb_apply.clicked.connect(self.kb_apply)
         hh.addWidget(kb_apply)
         kl.addLayout(hh)
@@ -4073,6 +4466,27 @@ class Main(QMainWindow):
             self.anim_combo.addItem(label)
         arow.addWidget(self.anim_combo, 1)
         kl.addLayout(arow)
+        trow = QHBoxLayout()
+        trow.setSpacing(8)
+        tlab = QLabel("Boşta kapanma:")
+        tlab.setObjectName("muted")
+        trow.addWidget(tlab)
+        self.kbd_timeout_combo = QComboBox()
+        for label, mins in (("Asla", 0), ("1 dk", 1), ("5 dk", 5),
+                            ("15 dk", 15), ("30 dk", 30), ("60 dk", 60)):
+            self.kbd_timeout_combo.addItem(label, mins)
+        try:
+            _cur_timeout = int(self.settings.get("kbd_idle_timeout_min", 0) or 0)
+        except (TypeError, ValueError):
+            _cur_timeout = 0
+        _idx = self.kbd_timeout_combo.findData(_cur_timeout)
+        self.kbd_timeout_combo.setCurrentIndex(_idx if _idx >= 0 else 0)
+        self.kbd_timeout_combo.setToolTip(
+            "Klavye ve fare boşta kaldığında klavye ışığını kapatır; "
+            "hareket veya tuşla geri açar.")
+        self.kbd_timeout_combo.currentIndexChanged.connect(self._kbd_timeout_changed)
+        trow.addWidget(self.kbd_timeout_combo, 1)
+        kl.addLayout(trow)
         abrow = QHBoxLayout()
         abrow.setSpacing(8)
         abrow.addStretch()
@@ -4121,9 +4535,10 @@ class Main(QMainWindow):
         offb.setObjectName("ghost")
         offb.setCursor(Qt.CursorShape.PointingHandCursor)
         offb.clicked.connect(lambda: self._cmd(["battery", "off"], "Batarya limiti kapat"))
-        applyb = QPushButton("Uygula")
+        applyb = QPushButton("Limiti uygula")
         applyb.setObjectName("primary")
         applyb.setCursor(Qt.CursorShape.PointingHandCursor)
+        applyb.setAccessibleName("Batarya şarj limitini uygula")
         applyb.clicked.connect(lambda: self._cmd(["battery", self.bat_spin.value()], "Batarya limiti"))
         hb2.addWidget(offb)
         hb2.addWidget(applyb)
@@ -4137,21 +4552,24 @@ class Main(QMainWindow):
         pl.setContentsMargins(18, 16, 18, 16)
         pl.addLayout(self._title_row(
             "CPU GÜÇ LİMİTLERİ", self.reset_power_limits,
-            "Güç limitlerini Dengeli profil varsayılanına döndür"))
+            "Güç limitlerini güvenli varsayılan değerlere döndür"))
         hp = QHBoxLayout()
+        _caps = mode_caps_now()
+        _max1 = max(5, int(_caps["max_pl_w"]))
+        _max4 = max(5, int(_caps["max_pl4_w"]))
         self.pl1_spin = QSpinBox()
-        self.pl1_spin.setRange(5, 255)
-        self.pl1_spin.setValue(115)
+        self.pl1_spin.setRange(5, _max1)
+        self.pl1_spin.setValue(min(115, _max1))
         self.pl1_spin.setPrefix("PL1  ")
         self.pl1_spin.setSuffix(" W")
         self.pl2_spin = QSpinBox()
-        self.pl2_spin.setRange(5, 255)
-        self.pl2_spin.setValue(115)
+        self.pl2_spin.setRange(5, _max1)
+        self.pl2_spin.setValue(min(115, _max1))
         self.pl2_spin.setPrefix("PL2  ")
         self.pl2_spin.setSuffix(" W")
         self.pl4_spin = QSpinBox()
-        self.pl4_spin.setRange(5, 255)
-        self.pl4_spin.setValue(215)
+        self.pl4_spin.setRange(5, _max4)
+        self.pl4_spin.setValue(min(215, _max4))
         self.pl4_spin.setPrefix("PL4  ")
         self.pl4_spin.setSuffix(" W")
         hp.addWidget(self.pl1_spin)
@@ -4161,9 +4579,10 @@ class Main(QMainWindow):
         pl.addLayout(hp)
         hp2 = QHBoxLayout()
         hp2.addStretch()
-        ab = QPushButton("Uygula")
+        ab = QPushButton("Gücü uygula")
         ab.setObjectName("primary")
         ab.setCursor(Qt.CursorShape.PointingHandCursor)
+        ab.setAccessibleName("Güç limitlerini uygula")
         ab.clicked.connect(self.apply_power_limits)
         hp2.addWidget(ab)
         pl.addLayout(hp2)
@@ -4212,9 +4631,10 @@ class Main(QMainWindow):
         cl.addLayout(cf)
         crow = QHBoxLayout()
         crow.addStretch()
-        cb = QPushButton("Uygula")
+        cb = QPushButton("CPU'yu uygula")
         cb.setObjectName("primary")
         cb.setCursor(Qt.CursorShape.PointingHandCursor)
+        cb.setAccessibleName("CPU performans ayarlarını uygula")
         cb.clicked.connect(self.apply_cpu_controls)
         crow.addWidget(cb)
         cl.addLayout(crow)
@@ -4240,9 +4660,10 @@ class Main(QMainWindow):
         srow = QHBoxLayout()
         srow.addWidget(self.display_val)
         srow.addStretch()
-        sb = QPushButton("Uygula")
+        sb = QPushButton("Parlaklığı uygula")
         sb.setObjectName("primary")
         sb.setCursor(Qt.CursorShape.PointingHandCursor)
+        sb.setAccessibleName("Ekran parlaklığını uygula")
         sb.clicked.connect(self._display_apply)
         srow.addWidget(sb)
         sl.addLayout(srow)
@@ -4278,6 +4699,7 @@ class Main(QMainWindow):
         b.setObjectName("segS")
         b.setCursor(Qt.CursorShape.PointingHandCursor)
         b.setToolTip(tooltip)
+        b.setAccessibleName(f"Sıfırla: {tooltip}")
         b.clicked.connect(lambda _=False: callback())
         return b
 
@@ -4388,13 +4810,10 @@ class Main(QMainWindow):
         self.toast("Webcam ayarları varsayılana döndü")
 
     def reset_profiles(self):
-        ans = QMessageBox.question(
-            self, "Profilleri sıfırla",
-            "Tüm profiller varsayılanlara dönecek ve özel profiller silinecek. "
-            "Devam edilsin mi?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No)
-        if ans != QMessageBox.StandardButton.Yes:
+        if not ask_confirm(
+                self, "Modları sıfırla",
+                "Tüm modlar varsayılan kataloğa dönecek ve özel modlar silinecek. "
+                "Devam edilsin mi?", "Sıfırla", "Vazgeç"):
             return
         caps = mode_caps_now()
         self.mode_caps = caps
@@ -4464,6 +4883,22 @@ class Main(QMainWindow):
         top.addWidget(self.cam_refresh_btn)
         l.addLayout(top)
 
+        prow = QHBoxLayout()
+        prow.setSpacing(8)
+        self.cam_power_lbl = QLabel("Kamera gücü: …")
+        self.cam_power_lbl.setObjectName("muted")
+        prow.addWidget(self.cam_power_lbl)
+        prow.addStretch()
+        self.cam_power_btn = QPushButton("Kamerayı kapat")
+        self.cam_power_btn.setObjectName("segS")
+        self.cam_power_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.cam_power_btn.setToolTip(
+            "USB webcam aygıtını güçten keser veya yeniden açar. "
+            "Kapalıyken görüntü ve webcam ayarları kullanılamaz.")
+        self.cam_power_btn.clicked.connect(self._webcam_power_toggle)
+        prow.addWidget(self.cam_power_btn)
+        l.addLayout(prow)
+
         self.cam_status = QLabel("kamera aranıyor…")
         self.cam_status.setObjectName("muted")
         l.addWidget(self.cam_status)
@@ -4529,8 +4964,9 @@ class Main(QMainWindow):
         self.cam_preview_btn.clicked.connect(self._webcam_toggle_preview)
         row.addWidget(self.cam_preview_btn)
         row.addStretch()
-        self.cam_apply_btn = QPushButton("Uygula")
+        self.cam_apply_btn = QPushButton("Webcam'i uygula")
         self.cam_apply_btn.setObjectName("primary")
+        self.cam_apply_btn.setAccessibleName("Webcam görüntü ayarlarını uygula")
         self.cam_apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.cam_apply_btn.clicked.connect(lambda: self._webcam_apply())
         row.addWidget(self.cam_apply_btn)
@@ -4547,16 +4983,69 @@ class Main(QMainWindow):
         self._cam_preview_active = False
         if not V4L2_CTL:
             self.cam_status.setText("v4l2-ctl bulunamadı; webcam denetimi devre dışı.")
-            self.cam_apply_btn.setDisabled(True)
             self.cam_refresh_btn.setDisabled(True)
-            self.cam_preview_btn.setDisabled(True)
+            self._webcam_set_controls_enabled(False)
         if not MULTIMEDIA_OK:
             self.cam_preview_btn.setDisabled(True)
             self.cam_preview_btn.setToolTip("QtMultimedia bulunamadı; kamera önizlemesi kapalı.")
             self.cam_preview.setText("Kamera önizlemesi için QtMultimedia gerekli")
+        self._webcam_power_refresh()
         if V4L2_CTL:
             QTimer.singleShot(250, self._webcam_refresh)
         return card
+
+    def _webcam_usb_info(self):
+        for link in sorted(glob.glob("/sys/class/video4linux/video*/device")):
+            try:
+                path = os.path.realpath(link)
+            except OSError:
+                continue
+            for _ in range(12):
+                if (os.path.exists(os.path.join(path, "authorized"))
+                        and os.path.exists(os.path.join(path, "idVendor"))):
+                    return path, rread(os.path.join(path, "authorized"))
+                parent = os.path.dirname(path)
+                if parent == path or parent == "/":
+                    break
+                path = parent
+        stored = rread("/run/openmonster/webcam.usb")
+        if stored and os.path.exists(os.path.join(stored, "authorized")):
+            return stored, rread(os.path.join(stored, "authorized"))
+        return None, None
+
+    def _webcam_power_refresh(self):
+        if not hasattr(self, "cam_power_btn"):
+            return
+        path, val = self._webcam_usb_info()
+        if path is None or val is None:
+            self.cam_power_lbl.setText("Kamera gücü: bulunamadı")
+            self.cam_power_btn.setEnabled(False)
+            return
+        on = val.strip() == "1"
+        self.cam_power_lbl.setText(
+            f"Kamera gücü: {'açık' if on else 'kapalı'}")
+        self.cam_power_btn.setText("Kamerayı kapat" if on else "Kamerayı aç")
+        self.cam_power_btn.setEnabled(True)
+
+    def _webcam_power_toggle(self):
+        path, val = self._webcam_usb_info()
+        if path is None or val is None:
+            self.toast("Webcam USB aygıtı bulunamadı", ok=False)
+            return
+        turn_on = val.strip() != "1"
+        if not turn_on:
+            self._webcam_stop_preview()
+        action = "on" if turn_on else "off"
+        title = "Kamera açıldı" if turn_on else "Kamera kapatıldı"
+        self.log(f"Kamera gücü değiştiriliyor: {action}")
+        self.run_root(["webcam", "power", action], title,
+                      cb=lambda _lines: QTimer.singleShot(1200, self._webcam_power_after))
+        QTimer.singleShot(600, self._webcam_power_refresh)
+
+    def _webcam_power_after(self):
+        self._webcam_power_refresh()
+        if V4L2_CTL:
+            self._webcam_refresh()
 
     def _webcam_set_controls_enabled(self, enabled):
         for slider in self.cam_sliders.values():
@@ -4564,6 +5053,7 @@ class Main(QMainWindow):
         self.cam_wb_auto.setEnabled(enabled)
         self.cam_wb_temp.setEnabled(enabled and not self.cam_wb_auto.isChecked())
         self.cam_apply_btn.setEnabled(enabled)
+        self.cam_combo.setEnabled(enabled)
         self.cam_preview_btn.setEnabled(enabled and MULTIMEDIA_OK)
         if not enabled:
             self._webcam_stop_preview()
@@ -4587,7 +5077,11 @@ class Main(QMainWindow):
                 self.cam_combo.setCurrentIndex(idx)
         self.cam_combo.blockSignals(False)
         if not devices:
-            self.cam_status.setText("Kamera bulunamadı.")
+            _path, pval = self._webcam_usb_info()
+            if pval is not None and pval.strip() == "0":
+                self.cam_status.setText("Kamera gücü kapalı; açmak için yukarıdaki düğmeyi kullanın.")
+            else:
+                self.cam_status.setText("Kamera bulunamadı.")
             self._webcam_set_controls_enabled(False)
             return
         self.cam_status.setText(f"{len(devices)} kamera · {self.cam_combo.currentData()}")
@@ -4842,9 +5336,9 @@ class Main(QMainWindow):
         head.addWidget(ref)
         l.addLayout(head)
         l.addWidget(self._hint(
-            "Uniwill sürücüsü ve tuxedo_keyboard üzerinden sistem ekstraları. "
-            "Bu ayarları kalıcı bir moda dahil etmek için mod editörünün "
-            "Ekstralar sekmesini kullanabilirsiniz."))
+            "Hemen uygula (kalıcı değil) — Uniwill sürücüsü ve tuxedo_keyboard "
+            "üzerinden anlık yazılır. Kalıcı bir moda dahil etmek için mod "
+            "editörünün Sistem sekmesini kullanın."))
         grid = QGridLayout()
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(6)
@@ -4870,12 +5364,14 @@ class Main(QMainWindow):
         apply_btn = QPushButton("Ekstraları uygula")
         apply_btn.setObjectName("primary")
         apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        apply_btn.setAccessibleName("Sistem ekstralarını hemen uygula")
         apply_btn.clicked.connect(self._extras_apply)
+        self.extras_apply_btn = apply_btn
         row.addWidget(apply_btn)
         l.addLayout(row)
         l.addWidget(self._hint(
-            "Touchpad kısayolu ayarı dokunmatik yüzeyin kendisini değil, "
-            "Uniwill sürücüsünün Fn ile touchpad değiştirme işlevini etkiler."))
+            "Fn touchpad kısayolu dokunmatiği değil, Uniwill Fn değiştirme "
+            "işlevini etkiler."))
         self._extras_refresh()
         return card
 
@@ -4904,16 +5400,33 @@ class Main(QMainWindow):
     def _extras_apply(self):
         if not getattr(self, "extra_checks", None):
             return
+        args = ["extras", "apply"]
         for key, (chk, _path) in self.extra_checks.items():
-            if not chk.isEnabled():
-                continue
-            self.run_root(["extras", "set", key, "1" if chk.isChecked() else "0"])
-        if hasattr(self, "charge_combo") and self.charge_combo.isEnabled():
-            self.run_root(["extras", "charge-profile",
-                           self.charge_combo.currentData()])
+            args.append("1" if chk.isChecked() else "0")
+        prof = (self.charge_combo.currentData()
+                if hasattr(self, "charge_combo") else "balanced")
+        args.append(prof or "balanced")
+        if hasattr(self, "extras_apply_btn"):
+            self.extras_apply_btn.setEnabled(False)
         self.log("Sistem ekstraları uygulanıyor…")
-        self.toast("Sistem ekstraları uygulandı")
-        QTimer.singleShot(900, self._extras_refresh)
+        if not self.helper.active:
+            self.toast("Ekstralar root bağlantısı kurulunca uygulanacak")
+        self.run_root(args, cb=self._extras_done)
+        if not self.helper.active and hasattr(self, "extras_apply_btn"):
+            self.extras_apply_btn.setEnabled(True)
+
+    def _extras_done(self, lines):
+        if hasattr(self, "extras_apply_btn"):
+            self.extras_apply_btn.setEnabled(True)
+        summary = next((ln for ln in lines if "Sistem ekstralari:" in ln), "")
+        failed = any("EXTRAS_FAIL" in ln for ln in lines)
+        if not summary:
+            summary = "Sistem ekstraları uygulanamadı" if failed else "Sistem ekstraları uygulandı"
+        summary = (summary.replace("Sistem ekstralari:", "Sistem ekstraları:")
+                   .replace("uygulandi", "uygulandı").replace("atlandi", "atlandı"))
+        self.log(summary)
+        self.toast(summary, ok=not failed)
+        QTimer.singleShot(700, self._extras_refresh)
 
     def _page_system(self):
         page = QWidget()
@@ -5016,7 +5529,7 @@ class Main(QMainWindow):
         dl.addWidget(make_title("TANILAMA VE ÇAKIŞMA"))
         dl.addWidget(self._hint(
             "Klavye LED'i, modüller, acpi_call, servis ve TUXEDO Control Center "
-            "çakışmasını kontrol eder. Ayrıntılar Günlük sayfasına yazılır."))
+            "çakışmasını kontrol eder. Ayrıntılar Çıktı sayfasına yazılır."))
         drow = QHBoxLayout()
         drow.setSpacing(10)
         dbtn = QPushButton("Tanılama çalıştır")
@@ -5111,7 +5624,7 @@ class Main(QMainWindow):
         self.log("[Tanılama]\n" + ("\n".join(lines[-80:]) if lines else "çıktı yok"))
         bad = [ln for ln in lines if "[UYARI]" in ln or "[HATA]" in ln]
         if bad:
-            self.toast("Tanılama: uyarı/sorun var (Günlük sayfasına bak)", ok=False)
+            self.toast("Tanılama: uyarı/sorun var (Çıktı sayfasına bak)", ok=False)
         else:
             self.toast("Tanılama: sistem hazır")
 
@@ -5296,11 +5809,7 @@ class Main(QMainWindow):
 
     def cleanup_confirm_or_run(self, args, title, confirm=None):
         if confirm:
-            ans = QMessageBox.question(
-                self, "Onay", confirm,
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                QMessageBox.StandardButton.No)
-            if ans != QMessageBox.StandardButton.Yes:
+            if not ask_confirm(self, "Onay", confirm, "Devam et", "Vazgeç"):
                 return
         self.run_root(args, title)
 
@@ -5969,16 +6478,16 @@ class Main(QMainWindow):
         self.logview.setReadOnly(True)
         self.logview.setMaximumBlockCount(2000)
         l.addWidget(self.logview, 1)
-        self.log("monster-gui hazir. Root yardımı arka planda başlatılacak.")
+        self.log("monster-gui hazır. Root yardımı arka planda başlatılacak.")
         return page
 
     def copy_log(self):
         QApplication.clipboard().setText(self.logview.toPlainText())
-        self.toast("Günlük panoya kopyalandı")
+        self.toast("Çıktı panoya kopyalandı")
 
     def clear_log(self):
         self.logview.clear()
-        self.log("Günlük temizlendi.")
+        self.log("Çıktı temizlendi.")
 
     # ---------- komut / durum ----------
     def _cmd(self, args, title=None):
@@ -6147,7 +6656,7 @@ class Main(QMainWindow):
 
     def _profile_menu(self, *_args):
         prof = self._selected_profile()
-        if not prof:
+        if not prof or getattr(self, "profile_combo", None) is None:
             return
         mid = prof.get("id")
         menu = QMenu(self)
@@ -6186,6 +6695,15 @@ class Main(QMainWindow):
 
     # ---- klavye animasyonlari ----
     ANIM_MODES = ("rainbow", "breathe", "heartbeat", "fire", "fade", "strobe")
+
+    def _kbd_timeout_changed(self, _idx=None):
+        if not hasattr(self, "kbd_timeout_combo"):
+            return
+        mins = int(self.kbd_timeout_combo.currentData() or 0)
+        self.settings["kbd_idle_timeout_min"] = mins
+        save_settings(self.settings)
+        self.sync_autoprofile()
+        self.log(f"Klavye boşta kapanma: {self.kbd_timeout_combo.currentText()}")
 
     def _start_anim_combo(self):
         idx = max(0, min(self.anim_combo.currentIndex(), len(self.ANIM_MODES) - 1))
@@ -6272,7 +6790,7 @@ class Main(QMainWindow):
 
     def set_root_status(self, active, text=None):
         if active is None:
-            self.pill.setText(f"● {text or 'baglaniyor...'}")
+            self.pill.setText(f"● {text or 'bağlanıyor…'}")
             self.pill.setObjectName("pillBad")
         elif active:
             self.pill.setText("● Root aktif")
@@ -6486,8 +7004,7 @@ def main():
     app.setApplicationDisplayName(APP_NAME)
     app.setDesktopFileName(APP_ID)
     app.setWindowIcon(app_icon())
-    app.setStyle("Fusion")
-    app.setStyleSheet(QSS)
+    apply_app_theme(app)
     app.setQuitOnLastWindowClosed(False)
     server_name = f"openmonster-{os.getuid()}"
     probe = QLocalSocket()
@@ -6502,7 +7019,7 @@ def main():
         return
     lock = QLockFile(os.path.join(tempfile.gettempdir(), server_name + ".lock"))
     if not lock.tryLock(100):
-        QMessageBox.information(
+        show_message(
             None, APP_NAME,
             "OpenMonster zaten çalışıyor. Sistem tepsisindeki simgeyi kullanın.")
         return

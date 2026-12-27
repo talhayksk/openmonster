@@ -112,6 +112,14 @@ class RuntimeCompileTests(unittest.TestCase):
                      "mode_0_ac_auto_boot=0"):
             self.assertIn(want, text)
 
+    def test_keyboard_idle_timeout_setting(self):
+        store = modes.default_store(CAPS)
+        text = modes.compile_runtime(store, {"webcam": None,
+                                             "kbd_idle_timeout_min": 5})
+        self.assertIn("kbd_idle_timeout=300", text)
+        text0 = modes.compile_runtime(store, {"webcam": None})
+        self.assertIn("kbd_idle_timeout=0", text0)
+
     def test_webcam_and_sanitization(self):
         store = modes.default_store(CAPS)
         store["modes"][0]["name"] = "Ad\nEnjeksiyon=1"

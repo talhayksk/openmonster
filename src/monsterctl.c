@@ -70,6 +70,7 @@
 #define AUTO_CONFIG_PATH     AUTO_CONFIG_DIR "/autoprofile.conf"
 #define AUTO_PREVIEW_PATH    AUTO_CONFIG_DIR "/preview.conf"
 #define AUTO_PREVIEW_UNTIL   "/run/openmonster/preview.until"
+#define WEBCAM_USB_STORE     "/run/openmonster/webcam.usb"
 #define TUXEDO_KBD_DIR       "/sys/devices/platform/tuxedo_keyboard"
 #define TUXEDO_CHARGE_PROFILE TUXEDO_KBD_DIR "/charging_profile/charging_profile"
 #define UNIWILL_PLATFORM_DIR "/sys/devices/platform/INOU0000:00"
@@ -1497,6 +1498,7 @@ typedef struct {
 	char rule_ac[64], rule_bat[64], rule_game[64];
 	int game_on_battery;
 	int dwell_seconds;
+	int kbd_idle_timeout;
 	auto_profile_t modes[AUTO_MAX_MODES];
 	int mode_count;
 	char game_process[256];
@@ -1748,6 +1750,9 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 		} else if (strcmp(key, "dwell_seconds") == 0) {
 			int v;
 			if (parse_int_range(val, 0, 120, &v) == 0) c->dwell_seconds = v;
+		} else if (strcmp(key, "kbd_idle_timeout") == 0) {
+			int v;
+			if (parse_int_range(val, 0, 86400, &v) == 0) c->kbd_idle_timeout = v;
 		} else if (strcmp(key, "mode_count") == 0) {
 			int v;
 			if (parse_int_range(val, 0, AUTO_MAX_MODES, &v) == 0) c->mode_count = v;
@@ -2057,6 +2062,43 @@ static int preview_status(time_t *until_out)
 	return 1;
 }
 
+#define INPUT_MON_MAX 32
+static int input_fds[INPUT_MON_MAX];
+static int input_fds_n = 0;
+static time_t input_fds_scan = 0;
+
+static void input_monitor_scan(time_t now)
+{
+	if (input_fds_scan != 0 && now - input_fds_scan < 30) return;
+	input_fds_scan = now;
+	for (int i = 0; i < input_fds_n; i++) close(input_fds[i]);
+	input_fds_n = 0;
+	DIR *d = opendir("/dev/input");
+	if (!d) return;
+	struct dirent *de;
+	while ((de = readdir(d)) && input_fds_n < INPUT_MON_MAX) {
+		if (strncmp(de->d_name, "event", 5) != 0) continue;
+		char p[320];
+		snprintf(p, sizeof(p), "/dev/input/%.128s", de->d_name);
+		int fd = open(p, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+		if (fd >= 0) input_fds[input_fds_n++] = fd;
+	}
+	closedir(d);
+}
+
+static int input_activity_drain(time_t now)
+{
+	input_monitor_scan(now);
+	int active = 0;
+	for (int i = 0; i < input_fds_n; i++) {
+		struct input_event buf[32];
+		ssize_t r;
+		while ((r = read(input_fds[i], buf, sizeof(buf))) > 0)
+			active = 1;
+	}
+	return active;
+}
+
 static void apply_rapl_mode(const char *kind, int watts, int fan_failed,
 			    apply_result_t *res)
 {
@@ -2086,6 +2128,21 @@ static void apply_bool_extra(const char *label, const char *path, int has,
 	snprintf(v, sizeof(v), "%d", val ? 1 : 0);
 	if (write_sys(path, v) != 0)
 		apply_result_add(res, "%s yazilamadi", label);
+}
+
+static void restore_kbd_after_idle(const auto_profile_t *cur,
+				   const kbd_config_t *kcfg)
+{
+	if (cur && (cur->has_kbd_color || cur->has_kbd_brightness)) {
+		if (cur->has_kbd_color)
+			(void)kbd_write_color(cur->kbd_r, cur->kbd_g, cur->kbd_b);
+		if (cur->has_kbd_brightness) {
+			int bri = 0, mx = 0;
+			(void)kbd_write_brightness_pct(cur->kbd_brightness, &bri, &mx);
+		}
+	} else {
+		apply_kbd_config(kcfg);
+	}
 }
 
 static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
@@ -2589,13 +2646,37 @@ static int cmd_autoprofile(int argc, char **argv)
 
 	unsigned int ac_tick = 0, curve_tick = 0;
 	time_t metrics_last = 0;
+	int kbd_idle_off = 0;
+	time_t last_activity = time(NULL);
 	while (!auto_stop) {
 		sleep(1);
 		if (auto_stop) break;
 
-		if (time(NULL) - metrics_last >= 30) {
-			metrics_last = time(NULL);
+		time_t nowt = time(NULL);
+		if (nowt - metrics_last >= 30) {
+			metrics_last = nowt;
 			metrics_log();
+		}
+		int activity = input_activity_drain(nowt);
+		if (activity) last_activity = nowt;
+		if (cfg.kbd_idle_timeout > 0 && input_fds_n > 0) {
+			if (!kbd_idle_off &&
+			    nowt - last_activity >= cfg.kbd_idle_timeout) {
+				int bri = 0, mx = 0;
+				if (kbd_write_brightness_pct(0, &bri, &mx) == 0) {
+					kbd_idle_off = 1;
+					printf("autoprofile: klavye isigi boslukta kapatildi\n");
+					fflush(stdout);
+				}
+			} else if (kbd_idle_off && activity) {
+				restore_kbd_after_idle(current, &kcfg);
+				kbd_idle_off = 0;
+				printf("autoprofile: klavye isigi etkinlikle geri acildi\n");
+				fflush(stdout);
+			}
+		} else if (kbd_idle_off && cfg.kbd_idle_timeout == 0) {
+			restore_kbd_after_idle(current, &kcfg);
+			kbd_idle_off = 0;
 		}
 
 		// klavye ayar dosyasi degisti mi? (GUI dogrudan yazar)
@@ -2605,6 +2686,8 @@ static int cmd_autoprofile(int argc, char **argv)
 				kbd_size = kst.st_size;
 				parse_kbd_config(KBD_CONFIG_PATH, &kcfg);
 				apply_kbd_config(&kcfg);
+				kbd_idle_off = 0;
+				last_activity = nowt;
 			}
 		} else if (kbd_mtime || kbd_size) {
 			kbd_mtime = 0;
@@ -2813,6 +2896,7 @@ static int cmd_autoprofile(int argc, char **argv)
 		}
 	}
 
+	if (kbd_idle_off) restore_kbd_after_idle(current, &kcfg);
 	if (fan_touched) {
 		printf("autoprofile: cikiliyor; EC fan tablolari geri yukleniyor...\n");
 		fflush(stdout);
@@ -2944,6 +3028,106 @@ static int cmd_sysconfig(int argc, char **argv)
 	if (rc != 0) return 1;
 	printf("Acilis ayarlari guncellendi: %s\n", AUTO_CONFIG_PATH);
 	return 0;
+}
+
+static int webcam_usb_find(char *out, size_t len)
+{
+	char target[512];
+	DIR *d = opendir("/sys/class/video4linux");
+	if (d) {
+		struct dirent *de;
+		while ((de = readdir(d))) {
+			if (strncmp(de->d_name, "video", 5) != 0) continue;
+			char linkp[512], resolved[512];
+			snprintf(linkp, sizeof(linkp),
+				 "/sys/class/video4linux/%s/device", de->d_name);
+			if (!realpath(linkp, resolved)) continue;
+			auto_copy_str(target, sizeof(target), resolved);
+			char probe[600];
+			for (int i = 0; i < 12; i++) {
+				char vprobe[600];
+				snprintf(probe, sizeof(probe), "%s/authorized", target);
+				snprintf(vprobe, sizeof(vprobe), "%s/idVendor", target);
+				if (access(probe, F_OK) == 0 && access(vprobe, F_OK) == 0) {
+					auto_copy_str(out, len, target);
+					closedir(d);
+					return 0;
+				}
+				char *slash = strrchr(target, '/');
+				if (!slash || slash == target) break;
+				*slash = '\0';
+			}
+		}
+		closedir(d);
+	}
+	FILE *f = fopen(WEBCAM_USB_STORE, "r");
+	if (f) {
+		char stored[512] = "";
+		if (fgets(stored, sizeof(stored), f)) {
+			trim(stored);
+			char probe[600];
+			snprintf(probe, sizeof(probe), "%s/authorized", stored);
+			if (access(probe, F_OK) == 0) {
+				auto_copy_str(out, len, stored);
+				fclose(f);
+				return 0;
+			}
+		}
+		fclose(f);
+	}
+	return -1;
+}
+
+static int cmd_webcam(int argc, char **argv)
+{
+	const char *sub = argc >= 2 ? argv[1] : "status";
+	if (strcmp(sub, "status") == 0) {
+		char usb[512], val[32] = "";
+		if (webcam_usb_find(usb, sizeof(usb)) != 0) {
+			printf("webcam=bulunamadi\n");
+			return 1;
+		}
+		char p[600];
+		snprintf(p, sizeof(p), "%s/authorized", usb);
+		if (read_sys(p, val, sizeof(val)) != 0) return 1;
+		printf("webcam=%s authorized=%s usb=%s\n",
+		       strcmp(val, "1") == 0 ? "acik" : "kapali", val, usb);
+		return 0;
+	}
+	if (strcmp(sub, "power") == 0 && argc >= 3 &&
+	    (strcmp(argv[2], "on") == 0 || strcmp(argv[2], "off") == 0)) {
+		int on = strcmp(argv[2], "on") == 0;
+		char usb[512];
+		if (webcam_usb_find(usb, sizeof(usb)) != 0) {
+			fprintf(stderr, "webcam USB aygiti bulunamadi\n");
+			return 1;
+		}
+		char p[600];
+		snprintf(p, sizeof(p), "%s/authorized", usb);
+		if (write_sys(p, on ? "1" : "0") != 0) {
+			fprintf(stderr, "webcam guc durumu yazilamadi (root?)\n");
+			return 1;
+		}
+		char val[32] = "";
+		(void)read_sys(p, val, sizeof(val));
+		if (strcmp(val, on ? "1" : "0") != 0) {
+			fprintf(stderr, "webcam guc durumu teyit edilemedi (%s)\n", val);
+			return 1;
+		}
+		(void)mkdir(AUTO_RUN_DIR, 0755);
+		if (!on) {
+			FILE *f = fopen(WEBCAM_USB_STORE, "w");
+			if (f) {
+				fprintf(f, "%s\n", usb);
+				fclose(f);
+				chmod(WEBCAM_USB_STORE, 0644);
+			}
+		}
+		printf("Kamera %s (%s)\n", on ? "acildi" : "kapatildi", usb);
+		return 0;
+	}
+	fprintf(stderr, "kullanim: monsterctl webcam status | power on|off\n");
+	return 2;
 }
 
 static int cmd_preview(int argc, char **argv)
@@ -3140,7 +3324,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.4.0)\n");
+		printf("OpenMonster tanilama (v1.4.1)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -3250,6 +3434,40 @@ static int cmd_extras(int argc, char **argv)
 		}
 		fprintf(stderr, "bilinmeyen ekstra: %s\n", argv[2]);
 		return 2;
+	}
+	if (strcmp(sub, "apply") == 0) {
+		if (argc < 8) {
+			fprintf(stderr, "kullanim: monsterctl extras apply <fn_lock> <super_key> <touchpad_toggle> <usb_powershare> <ac_auto_boot> <charge_profile>\n");
+			return 2;
+		}
+		int ok = 0, skipped = 0, failed = 0;
+		for (size_t i = 0; i < sizeof(EXTRA_ITEMS) / sizeof(EXTRA_ITEMS[0]); i++) {
+			int v;
+			if (parse_int_range(argv[2 + i], 0, 1, &v) != 0) {
+				fprintf(stderr, "gecersiz deger: %s\n", argv[2 + i]);
+				return 2;
+			}
+			if (access(EXTRA_ITEMS[i].path, F_OK) != 0) { skipped++; continue; }
+			char val[8];
+			snprintf(val, sizeof(val), "%d", v);
+			if (write_sys(EXTRA_ITEMS[i].path, val) == 0) ok++;
+			else { failed++; fprintf(stderr, "%s yazilamadi\n", EXTRA_ITEMS[i].label); }
+		}
+		const char *prof = argv[7];
+		if (strcmp(prof, "high_capacity") == 0 ||
+		    strcmp(prof, "balanced") == 0 ||
+		    strcmp(prof, "stationary") == 0) {
+			if (access(TUXEDO_CHARGE_PROFILE, F_OK) != 0) skipped++;
+			else if (write_sys(TUXEDO_CHARGE_PROFILE, prof) == 0) ok++;
+			else { failed++; fprintf(stderr, "pil sarj profili yazilamadi\n"); }
+		} else {
+			fprintf(stderr, "gecersiz sarj profili: %s\n", prof);
+			return 2;
+		}
+		printf("Sistem ekstralari: %d uygulandi, %d atlandi, %d hata\n",
+		       ok, skipped, failed);
+		printf("EXTRAS_%s\n", failed ? "FAIL" : "OK");
+		return failed ? 1 : 0;
 	}
 	if (strcmp(sub, "charge-profile") == 0) {
 		if (argc < 3) {
@@ -3766,6 +3984,7 @@ static int helper_handle(char *line){
 	}
 	else if (strcmp(tok[0], "sysconfig") == 0) rc = cmd_sysconfig(n, tok);
 	else if (strcmp(tok[0], "preview") == 0) rc = cmd_preview(n, tok);
+	else if (strcmp(tok[0], "webcam") == 0) rc = cmd_webcam(n, tok);
 	else if (strcmp(tok[0], "cleanup") == 0) rc = cmd_cleanup(n, tok);
 	else if (strcmp(tok[0], "doctor") == 0) rc = cmd_doctor(n, tok);
 	else if (strcmp(tok[0], "tcc") == 0) rc = cmd_tcc(n, tok);
@@ -3868,9 +4087,10 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl autoprofile [--interval <sn>] [--check] [--once]\n"
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl preview <base64|dosya> [sn] | clear  (mod onizleme)\n"
+		"  sudo monsterctl webcam status | power on|off\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.4.0");
+		"v1.4.1");
 }
 
 static void usage(void)
@@ -3882,7 +4102,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.4.0\n");
+		printf("monster-ctl v1.4.1\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
@@ -3924,6 +4144,7 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "autoprofile") == 0) return cmd_autoprofile(argc - 1, argv + 1);
 	if (strcmp(argv[1], "sysconfig") == 0) return cmd_sysconfig(argc - 1, argv + 1);
 	if (strcmp(argv[1], "preview") == 0) return cmd_preview(argc - 1, argv + 1);
+	if (strcmp(argv[1], "webcam") == 0) return cmd_webcam(argc - 1, argv + 1);
 	if (strcmp(argv[1], "cleanup") == 0) return cmd_cleanup(argc - 1, argv + 1);
 	if (strcmp(argv[1], "helper") == 0)  return cmd_helper();
 	usage();

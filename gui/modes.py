@@ -766,6 +766,8 @@ def compile_runtime(store, settings=None):
         f"rule_game={_clean_line((rules.get('game') or {}).get('mode', ''), 64)}",
         "game_on_battery=1" if (rules.get("game") or {}).get("on_battery") else "game_on_battery=0",
         "dwell_seconds=" + str(((store.get("auto") or {}).get("dwell_seconds", DEFAULT_DWELL))),
+        "kbd_idle_timeout=" + str(_clamp_int(
+            (settings.get("kbd_idle_timeout_min", 0) or 0), 0, 1440, 0) * 60),
         f"mode_count={len(modes)}",
     ]
     for i, mode in enumerate(modes):

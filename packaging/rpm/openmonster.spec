@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.4.0
+Version:        1.4.1
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -92,6 +92,14 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.1-1
+- Add webcam power on/off via USB authorized, keyboard idle backlight
+  timeout, UI/UX accessibility/contrast fixes (dark dialogs, focused
+  controls, disabled states, card eliding/menu/shortcuts, 5-tab mode
+  editor, inline validation, preview countdown).
+- Add supervision of input events in service for idle backlight and
+  extras apply CLI command.
+
 * Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.0-1
 - Add v2 mode/profile system: built-in modes (Guc Tasarrufu, Ofis,
   Dengeli, Performans, Eglence, Yazilimci, Oyun, En Yuksek Performans),

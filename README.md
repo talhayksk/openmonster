@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.4.0-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.4.1-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -73,7 +73,9 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   tek tıkla yeniden başlatabilirsiniz.
 - **Klavye RGB:** Renk seçici + 6 animasyon (gökkuşağı, nefes, kalp atışı,
   ateş, renk geçişi, çakar). Seçilen animasyon/renk/parlaklık kalıcıdır;
-  uyku/uyanma sonrası yeniden uygulanır.
+  uyku/uyanma sonrası yeniden uygulanır. **Boşta kapanma** zamanlayıcısı
+  (Asla / 1–60 dk) klavye-fare etkinliği izlenerek ışığı kapatır ve harekette
+  geri açar.
 - **Tanılama (`monsterctl doctor`):** LED arayüzü/izni, modüller, `acpi_call`,
   servis ve TUXEDO Control Center çakışmasını raporlar; GUI’de “Tanılama
   çalıştır” ve “TCC çakışmasını kapat” düğmeleri vardır.
@@ -91,6 +93,10 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   süreler ya da manuel 1–1440 dk seçilerek `systemd-inhibit --what=idle:sleep`
   ile ekran kapanması/uyku engellenir; geri sayım gösterilir. CLI:
   `monsterctl awake <süre>|off|status [--json]` (`90m`, `2h`, `1h30m`, `120`).
+- **UI/UX erişilebilirlik:** Koyu palet diyaloglar, WCAG uyumlu düğme
+  kontrastı, klavye odak halkaları, devre dışı durum stilleri, `⋯` kart menüsü,
+  erişilebilir adlar, kartlarda otomatik kısaltma, 5 sekmeli mod editörü ve
+  satır içi doğrulama. İnceleme raporu: `docs/ui-ux-review-v1.4.0.md`.
 - **Ayar sıfırlama:** Her ayar kartında ilgili ayarı güvenli varsayılanına
   döndüren “Sıfırla” düğmesi bulunur: fan → EC otomatik, klavye → beyaz %100,
   batarya → şarj limiti kapalı, güç limitleri → Dengeli değerleri ve stok PL4
@@ -108,7 +114,9 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
 - **Webcam:** `v4l2-ctl` üzerinden parlaklık, kontrast, doygunluk, gamma,
   keskinlik ve beyaz dengesi (otomatik veya Kelvin) denetimi. **Kamerayı aç**
   ile canlı önizleme yapın; görüntü yalnızca webcam sayfasındayken açık kalır.
-  Seçilen kamera ve değerler kaydedilir; root servisi açılışta yeniden uygular.
+  **Kamerayı kapat/aç** düğmesi USB aygıtını güçten keser/yeniden açar
+  (`monsterctl webcam status | power on|off`). Seçilen kamera ve değerler
+  kaydedilir; root servisi açılışta yeniden uygular.
 - **Sistem temizleyici:** paket önbelleği, journal, sistem önbellekleri, çöp
   kutusu, küçük resimler ve uygulama önbelleği.
 - **Tam ekran:** F11 ile tam ekran, Esc ile çıkış. Göstergeler her çözünürlükte
@@ -132,7 +140,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.4.0-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.4.1-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -146,7 +154,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.4.0-1_amd64.deb
+sudo apt install ./openmonster_1.4.1-1_amd64.deb
 openmonster
 ```
 
@@ -160,7 +168,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.4.0-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.4.1-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -170,8 +178,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.4.0-portable-x86_64.tar.gz
-cd openmonster-1.4.0-portable
+tar -xzf openmonster-1.4.1-portable-x86_64.tar.gz
+cd openmonster-1.4.1-portable
 sudo ./install.sh
 openmonster
 ```
