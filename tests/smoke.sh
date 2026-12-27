@@ -61,7 +61,11 @@ src = open("gui/monstergui.py", encoding="utf-8").read()
 tree = ast.parse(src)
 names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
 for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
-             "game_running_py", "run_doctor", "disable_tcc"):
+             "game_running_py", "run_doctor", "disable_tcc",
+             "_auto_profile_check", "_restore_ui_from_last_settings",
+             "reset_fan", "reset_kbd", "reset_battery",
+             "reset_power_limits", "reset_cpu", "reset_display",
+             "reset_webcam", "reset_profiles"):
     assert want in names, f"eksik fonksiyon: {want}"
 print("  GUI fonksiyonlari mevcut")
 PY

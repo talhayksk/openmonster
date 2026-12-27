@@ -2432,20 +2432,34 @@ class Main(QMainWindow):
 
     def _restore_ui_from_last_settings(self):
         """Kayitli son ayarlari acilista arayuz kontrollerine yansit."""
+        raw = self.settings.get("last_settings")
+        if not isinstance(raw, dict):
+            return
         ls = self.last_settings or {}
-        name = str(ls.get("name") or "")
-        if name:
-            mode = ls.get("fan_mode")
-            extra = " · eğri" if mode == "curve" else (" · otomatik" if mode == "auto" else "")
-            self.profile_lbl.setText(f"Profil: {name}{extra}")
-        fan = _safe_int(ls.get("fan", 0), 0, 100, 0)
-        if fan > 0 and hasattr(self, "fan_slider"):
+        name = str(ls.get("name") or "Son ayarlar")
+        mode = ls.get("fan_mode")
+        extra = ""
+        if mode == "curve" and "eğri" not in name.lower():
+            extra = " · eğri"
+        elif mode == "auto" and "otomatik" not in name.lower():
+            extra = " · otomatik"
+        self.profile_lbl.setText(f"Profil: {name}{extra}")
+
+        def positive(key, lo, hi):
+            try:
+                val = int(ls.get(key, 0))
+            except (TypeError, ValueError):
+                return 0
+            return max(lo, min(hi, val)) if val > 0 else 0
+
+        fan = positive("fan", 0, 100)
+        if fan and hasattr(self, "fan_slider"):
             self.fan_slider.setValue(fan)
             self.fan_val.setText(f"%{fan}")
         for attr, key in (("pl1_spin", "pl1_w"), ("pl2_spin", "pl2_w"),
                           ("pl4_spin", "pl4_w")):
-            v = _safe_int(ls.get(key, 0), 5, 255, 0)
-            if v > 0 and hasattr(self, attr):
+            v = positive(key, 5, 255)
+            if v and hasattr(self, attr):
                 getattr(self, attr).setValue(v)
         if hasattr(self, "cpu_gov"):
             gov = ls.get("governor")
@@ -2460,10 +2474,10 @@ class Main(QMainWindow):
                 idx = self.cpu_epp.findData(epp)
                 if idx >= 0:
                     self.cpu_epp.setCurrentIndex(idx)
-        mf = _safe_int(ls.get("max_freq", 0), 20, 100, 0)
+        mf = positive("max_freq", 20, 100)
         if mf and hasattr(self, "cpu_maxfreq"):
             self.cpu_maxfreq.setValue(mf)
-        cores = _safe_int(ls.get("cores", 0), 1, 1024, 0)
+        cores = positive("cores", 1, 1024)
         if cores and hasattr(self, "cpu_cores"):
             self.cpu_cores.setValue(min(cores, cpu_total_count()))
 
@@ -3116,8 +3130,8 @@ class Main(QMainWindow):
 
     def reset_fan(self):
         self.fan_ec_auto()
-        self.fan_slider.setValue(55)
-        self.fan_val.setText("%55")
+        self.fan_slider.setValue(60)
+        self.fan_val.setText("%60")
         self.toast("Fan EC otomatiğine sıfırlandı")
 
     def reset_kbd(self):
@@ -3131,24 +3145,37 @@ class Main(QMainWindow):
         self.toast("Batarya şarj limiti kapatıldı (tam şarj)")
 
     def reset_power_limits(self):
-        pl1 = pl2 = 45
-        pl4 = 0
+        pl1 = pl2 = 27
+        pl4 = 215
         prof = next((p for p in self.profiles if p.get("name") == "Dengeli"), None)
         if prof:
             rt = self._profile_runtime(prof)
-            pl1 = _safe_int(rt.get("pl1_w", 45), 5, 255, 45)
-            pl2 = _safe_int(rt.get("pl2_w", pl1), 5, 255, pl1)
-            pl4 = _safe_int(rt.get("pl4_w", 0), 0, 255, 0)
+            try:
+                p1 = int(rt.get("pl1_w") or 0)
+            except (TypeError, ValueError):
+                p1 = 0
+            if p1 > 0:
+                pl1 = max(5, min(255, p1))
+                try:
+                    p2 = int(rt.get("pl2_w") or p1)
+                except (TypeError, ValueError):
+                    p2 = p1
+                pl2 = max(5, min(255, p2 if p2 > 0 else p1))
+            try:
+                p4 = int(rt.get("pl4_w") or 0)
+            except (TypeError, ValueError):
+                p4 = 0
+            if p4 > 0:
+                pl4 = max(5, min(255, p4))
         self.pl1_spin.setValue(pl1)
         self.pl2_spin.setValue(pl2)
-        self.pl4_spin.setValue(max(5, pl4))
+        self.pl4_spin.setValue(pl4)
         self.run_root(["power", pl1, pl2], "Güç limitleri sıfırlandı")
-        if pl4 > 0:
-            self.run_root(["power", "pl4", pl4], "PL4 sıfırlandı")
+        self.run_root(["power", "pl4", pl4], "PL4 sıfırlandı")
         self._save_last_settings({
             "name": "Varsayılan güç", "pl1_w": pl1, "pl2_w": pl2, "pl4_w": pl4,
         }, manual=True)
-        self.toast(f"Güç limitleri Dengeli varsayılanına döndü: {pl1} W")
+        self.toast(f"Güç limitleri varsayılana döndü: {pl1} W / PL4 {pl4} W")
 
     def reset_cpu(self):
         self.cpu_gov.setCurrentIndex(max(0, self.cpu_gov.findData("powersave")))
