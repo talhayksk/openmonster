@@ -97,6 +97,11 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   uniwill:multicolor:kbd_backlight) so the uniwill-laptop driver's cached
   teal state cannot override the chosen color on resume.
 - Log sleep/resume hook runs to /run/openmonster-sleep.log.
+- Fix automatic profiles overriding manual/EC-auto fan selection when the
+  GUI opens: skip auto apply while manual_mode is active and do not apply a
+  profile on the first auto check; restore persisted last settings (fan,
+  power limits, CPU governor/EPP/frequency/cores, profile label) into the
+  controls page at startup.
 
 * Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.0-1
 - Add keep-screen-awake feature via systemd-inhibit (idle:sleep):

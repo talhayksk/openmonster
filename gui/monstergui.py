@@ -1927,6 +1927,7 @@ class Main(QMainWindow):
 
         if os.environ.get("MONSTER_GUI_NO_ROOT") != "1" and not start_hidden:
             QTimer.singleShot(600, self.helper.start_job)
+        self._restore_ui_from_last_settings()
         self._init_toast()
         self._init_tray()
         self._init_shortcuts()
@@ -2428,6 +2429,43 @@ class Main(QMainWindow):
         else:
             self.log(f"{title}: doğrudan LED yazılamadı, root yardımcısı deneniyor.")
             self._kbd_root_fallback(["kbd", pct], None, title)
+
+    def _restore_ui_from_last_settings(self):
+        """Kayitli son ayarlari acilista arayuz kontrollerine yansit."""
+        ls = self.last_settings or {}
+        name = str(ls.get("name") or "")
+        if name:
+            mode = ls.get("fan_mode")
+            extra = " · eğri" if mode == "curve" else (" · otomatik" if mode == "auto" else "")
+            self.profile_lbl.setText(f"Profil: {name}{extra}")
+        fan = _safe_int(ls.get("fan", 0), 0, 100, 0)
+        if fan > 0 and hasattr(self, "fan_slider"):
+            self.fan_slider.setValue(fan)
+            self.fan_val.setText(f"%{fan}")
+        for attr, key in (("pl1_spin", "pl1_w"), ("pl2_spin", "pl2_w"),
+                          ("pl4_spin", "pl4_w")):
+            v = _safe_int(ls.get(key, 0), 5, 255, 0)
+            if v > 0 and hasattr(self, attr):
+                getattr(self, attr).setValue(v)
+        if hasattr(self, "cpu_gov"):
+            gov = ls.get("governor")
+            if gov in ("performance", "powersave"):
+                idx = self.cpu_gov.findData(gov)
+                if idx >= 0:
+                    self.cpu_gov.setCurrentIndex(idx)
+        if hasattr(self, "cpu_epp"):
+            epp = ls.get("epp")
+            if epp in ("default", "performance", "balance_performance",
+                       "balance_power", "power"):
+                idx = self.cpu_epp.findData(epp)
+                if idx >= 0:
+                    self.cpu_epp.setCurrentIndex(idx)
+        mf = _safe_int(ls.get("max_freq", 0), 20, 100, 0)
+        if mf and hasattr(self, "cpu_maxfreq"):
+            self.cpu_maxfreq.setValue(mf)
+        cores = _safe_int(ls.get("cores", 0), 1, 1024, 0)
+        if cores and hasattr(self, "cpu_cores"):
+            self.cpu_cores.setValue(min(cores, cpu_total_count()))
 
     def _display_apply(self):
         pct = self.display_slider.value()
@@ -4693,12 +4731,13 @@ class Main(QMainWindow):
         self.settings["manual_mode"] = False
         save_settings(self.settings)
         self._last_source = None
+        self._last_profile_key = None
         if checked:
-            self._auto_profile_check()
+            self._auto_profile_check(force=True)
         self.sync_autoprofile()
         self._rebuild_tray_menu()
 
-    def _auto_profile_check(self):
+    def _auto_profile_check(self, force=False):
         if not getattr(self, "auto_profile_cb", None) or not self.auto_profile_cb.isChecked():
             return
         if not self.helper.active or not self.profiles:
@@ -4709,6 +4748,18 @@ class Main(QMainWindow):
         source = "ac" if online else "bat"
         game = game_running_py()
         key = (source, game)
+        # Manuel/son ayar korunuyorsa uygulama acilisinda veya sonradan
+        # otomatik profil uygulama; kullanici profili acikca degistirene kadar koru.
+        if not force and self.settings.get("manual_mode", False):
+            self._last_profile_key = key
+            self._last_source = source
+            return
+        # Ilk kontrolde yalnizca mevcut durumu kaydet; uygulama acilisi
+        # servisin zaten uyguladigi ayarlari ezmesin.
+        if not force and self._last_profile_key is None:
+            self._last_profile_key = key
+            self._last_source = source
+            return
         if key == self._last_profile_key:
             return
         self._last_profile_key = key
@@ -4755,11 +4806,15 @@ class Main(QMainWindow):
     def _save_profiles(self):
         if not save_json(PROFILES_FILE, self.profiles):
             self.toast("Profil dosyası yazılamadı", ok=False)
-        # Yeni/degisen AC-pil atamasi bir sonraki kontrolde uygulanabilsin.
+        # Yeni/degisen AC-pil/oyun atamasi bir sonraki kontrolde uygulanabilsin.
         self._last_source = None
+        self._last_profile_key = None
         self.sync_autoprofile()
         if hasattr(self, "tray_menu"):
             self._rebuild_tray_menu()
+        if (hasattr(self, "auto_profile_cb") and self.auto_profile_cb.isChecked()
+                and not self.settings.get("manual_mode", False)):
+            self._auto_profile_check(force=True)
 
     def _rebuild_profile_buttons(self):
         combo = getattr(self, "profile_combo", None)
