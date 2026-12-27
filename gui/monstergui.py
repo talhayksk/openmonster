@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.3.1 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.4.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -20,6 +20,8 @@ import sys
 import tempfile
 import tarfile
 import shlex
+
+import modes as modelib
 
 from PyQt6.QtCore import (
     Qt, QTimer, QProcess, QProcessEnvironment, QRectF, QSize, QUrl, QLockFile,
@@ -53,7 +55,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.3.1"
+APP_VERSION = "1.4.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -71,6 +73,7 @@ BAT = "/sys/class/power_supply/BAT0"
 RAPL = "/sys/class/powercap/intel-rapl:0"
 BACKLIGHT_DIR = "/sys/class/backlight"
 KBD_CONFIG_FILE = "/etc/openmonster/kbd.conf"
+MODE_STATE_FILE = "/run/openmonster/state.json"
 KBD_LED_DIRS = (
     "/sys/class/leds/rgb:kbd_backlight",
     "/sys/class/leds/uniwill:multicolor:kbd_backlight",
@@ -364,6 +367,30 @@ def normalize_curve(raw):
     if len(clean) < 2:
         return [list(x) for x in DEFAULT_CURVE]
     return clean[:8]
+
+
+def mode_caps_now():
+    """Bu makinedeki güvenli mod sınırları (RAPL, mantıksal CPU)."""
+    return {
+        "max_pl_w": int(rapl_max_w("long_term") or 45),
+        "max_pl4_w": int(rapl_max_w("peak_power") or 215),
+        "logical_cpus": max(1, cpu_total_count()),
+    }
+
+
+def mode_color_icon(color, size=14):
+    c = QColor(color if isinstance(color, str) else "")
+    if not c.isValid():
+        c = QColor(C_ACCENT)
+    pm = QPixmap(size, size)
+    pm.fill(Qt.GlobalColor.transparent)
+    p = QPainter(pm)
+    p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
+    p.setPen(Qt.PenStyle.NoPen)
+    p.setBrush(c)
+    p.drawEllipse(1, 1, size - 2, size - 2)
+    p.end()
+    return QIcon(pm)
 
 
 def curve_pct(curve, temp):
@@ -1178,6 +1205,7 @@ class ProfileDialog(QDialog):
         self.fan_mode = QComboBox()
         self.fan_mode.addItem("Manuel sabit hız", "manual")
         self.fan_mode.addItem("Sıcaklık eğrisi", "curve")
+        self.fan_mode.addItem("Otomatik (EC)", "auto")
         self.fan_mode.setCurrentIndex(max(0, self.fan_mode.findData(
             prof.get("fan_mode", "manual"))))
         form.addRow("Fan modu", self.fan_mode)
@@ -1412,6 +1440,35 @@ QPushButton#segS {{
     font-weight: 600;
 }}
 QPushButton#segS:hover {{ color: {C_TEXT}; border-color: #2b3950; }}
+QPushButton#modeCard {{
+    text-align: left;
+    padding: 10px 12px;
+    border: 1px solid {C_BORDER};
+    border-radius: 12px;
+    background: #101722;
+    color: {C_TEXT};
+    font-size: 13px;
+    font-weight: 600;
+}}
+QPushButton#modeCard:hover {{
+    background: #141d2c;
+    border-color: #2f4f7f;
+}}
+QPushButton#modeCard[active="true"] {{
+    background: #16233a;
+    border: 2px solid {C_ACCENT};
+    color: #ffffff;
+}}
+QPushButton#modeCard[resolved="true"] {{
+    border: 1px solid {C_OK};
+}}
+QScrollArea#modeStrip {{
+    background: transparent;
+    border: none;
+}}
+QWidget#modeStripBody {{
+    background: transparent;
+}}
 QComboBox {{
     background: #0f1520;
     color: {C_TEXT};
@@ -1814,8 +1871,15 @@ class Main(QMainWindow):
         self.setMinimumSize(880, 580)
         self.helper = Helper(self)
         self.start_hidden = start_hidden
-        self.profiles = load_profiles()
         self.settings = load_settings()
+        self.mode_caps = mode_caps_now()
+        self.mode_store = modelib.load_store(PROFILES_FILE, self.settings,
+                                             self.mode_caps)
+        self.profiles = modelib.legacy_profiles(self.mode_store, self.mode_caps)
+        self.mode_cards = {}
+        self._mode_state = None
+        self._last_mode_state_ts = None
+        self._mode_apply_pending = False
         geo = self.settings.get("window_geometry")
         if isinstance(geo, str) and geo:
             try:
@@ -1829,7 +1893,6 @@ class Main(QMainWindow):
         self.kbd_animation = str(self.settings.get("animation") or "")
         if self.kbd_animation not in ANIM_MODES:
             self.kbd_animation = ""
-        self._last_profile_key = None
         self.tray_summary_action = None
         self._net = QNetworkAccessManager(self)
         self._update_reply = None
@@ -1868,11 +1931,6 @@ class Main(QMainWindow):
         self._curve_last_pct = None
         self._last_cpu_temp = None
         self._last_gpu_temp = None
-        _online = ac_online()
-        # Elle yapılan son ayar varsa ilk AC/pil kontrolünde profil ezilmesin.
-        self._last_source = (("ac" if _online else "bat")
-                             if _online is not None
-                             and self.settings.get("manual_mode") else None)
         self._active_profile = None
 
         root = QWidget()
@@ -1929,6 +1987,7 @@ class Main(QMainWindow):
             QTimer.singleShot(600, self.helper.start_job)
         self._restore_ui_from_last_settings()
         self._init_toast()
+        self._refresh_mode_ui()
         self._init_tray()
         self._init_shortcuts()
         env_page = os.environ.get("MONSTER_GUI_PAGE")
@@ -1946,10 +2005,6 @@ class Main(QMainWindow):
         self._curve_timer = QTimer(self)
         self._curve_timer.setInterval(3000)
         self._curve_timer.timeout.connect(self._curve_tick)
-        self._auto_timer = QTimer(self)
-        self._auto_timer.setInterval(5000)
-        self._auto_timer.timeout.connect(self._auto_profile_check)
-        self._auto_timer.start(5000)
         # Webcam ve klavye ayarları GUI açılışında da uygulanır (root servisi olmasa bile).
         QTimer.singleShot(1800, self._webcam_apply_saved)
         QTimer.singleShot(500, self._kbd_apply_saved)
@@ -2066,6 +2121,10 @@ class Main(QMainWindow):
                     fans.append(int(v))
         cap = rread(BAT + "/capacity")
         parts = []
+        active_id = self.mode_store.get("active", modelib.AUTO_ID)
+        mode_name = "Otomatik" if active_id == modelib.AUTO_ID else self._mode_name(active_id)
+        if mode_name:
+            parts.append(f"Mod {mode_name}")
         if c is not None:
             parts.append(f"CPU {c:.0f}°C")
         if fans:
@@ -2111,15 +2170,25 @@ class Main(QMainWindow):
         am.addSeparator()
         am.addAction("Durdur", lambda: self._stop_anim())
 
-        fm = m.addMenu("Fan profili")
-        for prof in self.profiles:
-            suffix = ("eğri" if prof.get("fan_mode") == "curve"
-                      else f"fan %{prof.get('fan', 0)}")
-            act = fm.addAction(f"{prof['name']} · {suffix}")
-            act.triggered.connect(lambda _=False, p=dict(prof):
-                                  self.apply_profile(p))
-        fm.addSeparator()
-        fm.addAction("Otomatik (EC)", self.fan_ec_auto)
+        mm = m.addMenu("Modlar")
+        active_id = self.mode_store.get("active", modelib.AUTO_ID)
+        auto_act = mm.addAction("Otomatik")
+        auto_act.setCheckable(True)
+        auto_act.setChecked(active_id == modelib.AUTO_ID)
+        auto_act.triggered.connect(lambda _=False: self.select_mode(modelib.AUTO_ID))
+        mm.addSeparator()
+        for mode in self.mode_store.get("modes", []):
+            mid = mode.get("id")
+            if not mid:
+                continue
+            act = mm.addAction(mode.get("name", "Mod"))
+            act.setCheckable(True)
+            act.setChecked(active_id == mid)
+            act.triggered.connect(
+                lambda _=False, mode_id=mid: self.select_mode(mode_id))
+            mm.addAction(act)
+        mm.addSeparator()
+        mm.addAction("Fanı EC otomatiğine al", self.fan_ec_auto)
 
         awm = m.addMenu("Ekranı açık tut")
         for label, mins in (("30 dakika", 30), ("1 saat", 60),
@@ -2248,44 +2317,10 @@ class Main(QMainWindow):
         lines.append(f"{prefix}_cores={_safe_int(data.get('cores', 0), 0, 1024)}")
 
     def _build_autoprofile(self):
-        auto = bool(self.settings.get("auto_profiles", True))
-        manual = bool(self.settings.get("manual_mode", False))
-        lines = ["# OpenMonster otomatik ayarlar (GUI tarafından yazılır)",
-                 f"enabled={1 if auto else 0}",
-                 f"manual={1 if manual else 0}"]
+        return modelib.compile_runtime(self.mode_store, self.settings)
 
-        if self._last_present():
-            last = dict(self.last_settings)
-            last["name"] = self.last_settings.get("name") or "Son ayarlar"
-            self._append_autoprofile(lines, "last", last)
-
-        for source in ("ac", "bat", "game"):
-            prof = next((p for p in self.profiles
-                         if source in (p.get("bind") or [])), None)
-            if prof:
-                self._append_autoprofile(lines, source, self._profile_runtime(prof))
-
-        cam = self.settings.get("webcam")
-        if isinstance(cam, dict) and cam.get("device") and cam.get("controls"):
-            lines.append("webcam_enabled=1")
-            lines.append(f"webcam_device={cam['device']}")
-            keymap = {
-                "white_balance_automatic": "wb_auto",
-                "white_balance_temperature": "wb_temp",
-                "auto_exposure": "exposure_auto",
-                "exposure_time_absolute": "exposure_time",
-            }
-            allowed = {"brightness", "contrast", "saturation", "gamma", "sharpness",
-                       "white_balance_automatic", "white_balance_temperature",
-                       "auto_exposure", "exposure_time_absolute"}
-            for key, val in cam["controls"].items():
-                if key not in allowed:
-                    continue
-                lines.append(f"webcam_{keymap.get(key, key)}={int(val)}")
-        return "\n".join(lines) + "\n"
-
-    def sync_autoprofile(self):
-        """Ayarları root yardımcısına base64 olarak gönder; servis mtime ile alır."""
+    def sync_autoprofile(self, apply_now=False):
+        """Ayarlari root yardimcisina base64 olarak gonder; servis mtime ile alir."""
         try:
             text = self._build_autoprofile()
         except (OSError, TypeError, ValueError) as exc:
@@ -2296,16 +2331,50 @@ class Main(QMainWindow):
             return
         payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
         self.helper.send(["sysconfig", payload])
+        if (apply_now or self._mode_apply_pending) and not self._service_active_now():
+            self.helper.send(["autoprofile", "--once"])
         self._pending_autoprofile = None
+
+    def _sync_last_mode_to_store(self, activate=True):
+        """Son manuel ayarları u:last-v1 moduna yansıt ve gerekirse etkinleştir."""
+        caps = self.mode_caps
+        modes = self.mode_store.setdefault("modes", [])
+        mode = next((m for m in modes if m.get("id") == "u:last-v1"), None)
+        created = False
+        if mode is None:
+            mode = {
+                "id": "u:last-v1", "name": "Son ayarlar",
+                "description": "Kontrol kartlarından yapılan son manuel ayarlar",
+                "icon": "custom", "color": "#64748b", "tags": ["manuel"],
+                "builtin": False, "customized": False,
+                "keyboard": None, "battery": None, "extras": None,
+            }
+            modes.append(mode)
+            created = True
+        core = modelib.mode_from_last_settings(self.last_settings, caps)
+        mode.update(core)
+        if activate:
+            self.mode_store["active"] = "u:last-v1"
+        self.mode_store = modelib.normalize_store(self.mode_store, caps)
+        modelib.save_store(PROFILES_FILE, self.mode_store)
+        return created
 
     def _save_last_settings(self, updates, manual=True):
         self.last_settings.update(updates)
         if not self.last_settings.get("name"):
             self.last_settings["name"] = "Son ayarlar"
         self.settings["last_settings"] = dict(self.last_settings)
-        self.settings["manual_mode"] = bool(manual)
+        self._sync_last_mode_to_store(activate=bool(manual))
+        active = self.mode_store.get("active", "auto")
+        self.settings["manual_mode"] = (active != "auto")
+        self.settings["auto_profiles"] = (active == "auto")
         if not save_settings(self.settings):
             self.toast("Ayarlar dosyası yazılamadı", ok=False)
+        self.profiles = modelib.legacy_profiles(self.mode_store, self.mode_caps)
+        self._rebuild_mode_cards()
+        self._rebuild_profile_buttons()
+        if hasattr(self, "tray_menu"):
+            self._rebuild_tray_menu()
         self.sync_autoprofile()
 
     # ---------- klavye kalıcı ayarları ----------
@@ -2436,14 +2505,6 @@ class Main(QMainWindow):
         if not isinstance(raw, dict):
             return
         ls = self.last_settings or {}
-        name = str(ls.get("name") or "Son ayarlar")
-        mode = ls.get("fan_mode")
-        extra = ""
-        if mode == "curve" and "eğri" not in name.lower():
-            extra = " · eğri"
-        elif mode == "auto" and "otomatik" not in name.lower():
-            extra = " · otomatik"
-        self.profile_lbl.setText(f"Profil: {name}{extra}")
 
         def positive(key, lo, hi):
             try:
@@ -2655,6 +2716,212 @@ class Main(QMainWindow):
                 and not self._update_busy):
             QTimer.singleShot(350, lambda: self._update_check(silent=False))
 
+    # ---------- mod kartları / v2 profiller ----------
+    def _mode_by_id(self, mid):
+        if mid == modelib.AUTO_ID:
+            return dict(modelib.AUTO_MODE)
+        for m in self.mode_store.get("modes", []):
+            if m.get("id") == mid:
+                return m
+        return None
+
+    def _mode_name(self, mid):
+        mode = self._mode_by_id(mid) if mid else None
+        return mode.get("name") if mode else None
+
+    def _mode_summary(self, mode):
+        if mode.get("id") == modelib.AUTO_ID:
+            rules = {r.get("when"): r for r in
+                     ((self.mode_store.get("auto") or {}).get("rules") or [])}
+            parts = []
+            for key, label in (("ac", "AC"), ("bat", "Pil"), ("game", "Oyun")):
+                r = rules.get(key)
+                nm = self._mode_name(r.get("mode")) if r else None
+                if nm:
+                    parts.append(f"{label}→{nm}")
+            return " · ".join(parts) or "Koşullara göre"
+        parts = []
+        fan = mode.get("fan")
+        if isinstance(fan, dict):
+            fm = fan.get("mode")
+            if fm == "ec_auto":
+                parts.append("EC otomatik")
+            elif fm == "curve":
+                parts.append("Eğri fan")
+            elif fm == "manual":
+                parts.append(f"Fan %{fan.get('pct', 0)}")
+        power = mode.get("power")
+        if isinstance(power, dict) and power.get("pl1_w"):
+            parts.append(f"{power['pl1_w']} W")
+        cpu = mode.get("cpu")
+        if isinstance(cpu, dict) and cpu.get("governor"):
+            parts.append(str(cpu["governor"]))
+        return " · ".join(parts) if parts else "Seçili ayarlar"
+
+    def _read_mode_state(self):
+        try:
+            with open(MODE_STATE_FILE, encoding="utf-8") as f:
+                data = json.load(f)
+            return data if isinstance(data, dict) else None
+        except (OSError, ValueError):
+            return None
+
+    def _mode_strip(self):
+        sa = QScrollArea()
+        sa.setObjectName("modeStrip")
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sa.setFixedHeight(114)
+        body = QWidget()
+        body.setObjectName("modeStripBody")
+        lay = QHBoxLayout(body)
+        lay.setContentsMargins(0, 0, 0, 2)
+        lay.setSpacing(10)
+        self.mode_strip_layout = lay
+        self.mode_strip = sa
+        self.mode_strip_body = body
+        sa.setWidget(body)
+        self._rebuild_mode_cards()
+        return sa
+
+    def _rebuild_mode_cards(self):
+        lay = getattr(self, "mode_strip_layout", None)
+        if lay is None:
+            return
+        while lay.count():
+            item = lay.takeAt(0)
+            w = item.widget()
+            if w is not None:
+                w.deleteLater()
+        self.mode_cards = {}
+        cards = [dict(modelib.AUTO_MODE)] + list(self.mode_store.get("modes", []))
+        for mode in cards:
+            mid = mode.get("id")
+            if not mid:
+                continue
+            b = QPushButton()
+            b.setObjectName("modeCard")
+            b.setCursor(Qt.CursorShape.PointingHandCursor)
+            b.setFixedSize(224, 86)
+            b.setIcon(mode_color_icon(mode.get("color", C_ACCENT)))
+            b.setIconSize(QSize(14, 14))
+            b.clicked.connect(
+                lambda _=False, mode_id=mid: self.select_mode(mode_id))
+            lay.addWidget(b)
+            self.mode_cards[mid] = (b, mode)
+        lay.addStretch(1)
+        self._refresh_mode_ui()
+
+    def _refresh_mode_ui(self):
+        store = self.mode_store
+        active = store.get("active", "auto")
+        state = self._read_mode_state()
+        resolved_id = None
+        errors = []
+        if isinstance(state, dict) and state.get("active") == active:
+            resolved_id = state.get("resolved")
+            errors = state.get("errors") or []
+            ts = state.get("ts")
+            if (ts != self._last_mode_state_ts
+                    and hasattr(self, "logview") and hasattr(self, "toast_lbl")):
+                self._last_mode_state_ts = ts
+                if errors:
+                    msg = "; ".join(str(e) for e in errors[:2])
+                    self.log(f"Mod uygulanırken hata: {msg}")
+                    self.toast(f"Mod kısmen uygulandı: {msg}", ok=False)
+                elif self._mode_apply_pending:
+                    name = self._mode_name(active)
+                    if active == "auto" and resolved_id:
+                        name = f"Otomatik → {self._mode_name(resolved_id)}"
+                    self.log(f"Mod uygulandı: {name}")
+                    self.toast(f"✓ {name}", ok=True)
+                elif active == "auto" and resolved_id:
+                    self.log(f"Otomatik mod: {self._mode_name(resolved_id) or resolved_id}")
+                self._mode_apply_pending = False
+        if not resolved_id and active != "auto":
+            resolved_id = active
+        if not resolved_id and active == "auto":
+            resolved_id = modelib.resolve_active(
+                store, ac_online() == 1, game_running_py())
+        for mid, (btn, mode) in self.mode_cards.items():
+            is_active = (mid == active)
+            is_resolved = (active == "auto" and mid == resolved_id)
+            name = mode.get("name", mid)
+            title = ("● " if is_active else "") + name
+            if mid == "auto" and active == "auto" and resolved_id:
+                title += " → " + (self._mode_name(resolved_id) or resolved_id)
+            summary = self._mode_summary(mode)
+            if len(summary) > 40:
+                summary = summary[:39] + "…"
+            btn.setText(f"{title}\n{summary}")
+            tip = mode.get("description") or name
+            if mid == "auto":
+                tip += "\nKurallar: " + self._mode_summary(mode)
+            btn.setToolTip(tip)
+            btn.setProperty("active", "true" if is_active else "false")
+            btn.setProperty("resolved", "true" if is_resolved else "false")
+            btn.style().unpolish(btn)
+            btn.style().polish(btn)
+            btn.update()
+        if active == "auto":
+            rn = self._mode_name(resolved_id) if resolved_id else None
+            self.profile_lbl.setText(
+                f"Mod: Otomatik → {rn}" if rn else "Mod: Otomatik")
+        else:
+            self.profile_lbl.setText(
+                f"Mod: {self._mode_name(active) or '—'}")
+        if hasattr(self, "auto_profile_cb"):
+            self.auto_profile_cb.blockSignals(True)
+            self.auto_profile_cb.setChecked(active == "auto")
+            self.auto_profile_cb.blockSignals(False)
+
+    def _service_active_now(self):
+        try:
+            r = subprocess.run(
+                ["systemctl", "is-active", "--quiet",
+                 "monster-ctrl-profile.service"], timeout=1.5)
+            return r.returncode == 0
+        except (OSError, subprocess.SubprocessError):
+            return False
+
+    def select_mode(self, mode_id):
+        if mode_id != modelib.AUTO_ID and self._mode_by_id(mode_id) is None:
+            return
+        caps = mode_caps_now()
+        self.mode_caps = caps
+        self.mode_store["active"] = mode_id
+        if mode_id != modelib.AUTO_ID:
+            mode = self._mode_by_id(mode_id)
+            self.last_settings = modelib.last_from_mode(mode, caps)
+            self.last_settings["name"] = mode.get("name") or "Son ayarlar"
+            self.settings["last_settings"] = dict(self.last_settings)
+            self.settings["manual_mode"] = True
+            self.settings["auto_profiles"] = False
+            save_settings(self.settings)
+            self._restore_ui_from_last_settings()
+        else:
+            self.settings["manual_mode"] = False
+            self.settings["auto_profiles"] = True
+            save_settings(self.settings)
+        self.mode_store = modelib.normalize_store(self.mode_store, caps)
+        if not modelib.save_store(PROFILES_FILE, self.mode_store):
+            self.toast("Profiller yazılamadı", ok=False)
+        self.profiles = modelib.legacy_profiles(self.mode_store, caps)
+        self._rebuild_mode_cards()
+        self._rebuild_profile_buttons()
+        if hasattr(self, "tray_menu"):
+            self._rebuild_tray_menu()
+        self._mode_apply_pending = True
+        self.sync_autoprofile()
+        if (not self.helper.active
+                and os.environ.get("MONSTER_GUI_NO_ROOT") != "1"
+                and self.helper.state() == QProcess.ProcessState.NotRunning):
+            self.helper.start_job()
+        self.log(f"Mod seçildi: {self._mode_name(mode_id) or mode_id}")
+        self.toast(f"Mod: {self._mode_name(mode_id) or mode_id}")
+
     # ---------- Izleme ----------
     def _page_monitor(self):
         content = QWidget()
@@ -2662,6 +2929,7 @@ class Main(QMainWindow):
         l = QVBoxLayout(content)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(14)
+        l.addWidget(self._mode_strip())
 
         grid = QGridLayout()
         grid.setSpacing(14)
@@ -3235,10 +3503,20 @@ class Main(QMainWindow):
             QMessageBox.StandardButton.No)
         if ans != QMessageBox.StandardButton.Yes:
             return
-        self.profiles = json.loads(json.dumps(DEFAULT_PROFILES))
-        self._save_profiles()
+        caps = mode_caps_now()
+        self.mode_caps = caps
+        self.mode_store = modelib.default_store(caps)
+        modelib.save_store(PROFILES_FILE, self.mode_store)
+        self.profiles = modelib.legacy_profiles(self.mode_store, caps)
+        self.settings["manual_mode"] = False
+        self.settings["auto_profiles"] = True
+        save_settings(self.settings)
+        self._rebuild_mode_cards()
         self._rebuild_profile_buttons()
-        self.toast("Profiller varsayılana döndü")
+        if hasattr(self, "tray_menu"):
+            self._rebuild_tray_menu()
+        self.sync_autoprofile()
+        self.toast("Modlar varsayılana döndü")
 
     # ---------- Sistem ----------
     CLEAN_ITEMS = (
@@ -4779,156 +5057,32 @@ class Main(QMainWindow):
         self.helper.send(["fan", target, "--fan", "both"])
 
     def apply_profile(self, profile, manual=True):
-        name = profile.get("name", "Profil")
-        mode = profile.get("fan_mode", "manual")
-        fan = _safe_int(profile.get("fan", 55), 0, 100)
-        self._active_profile = name
-        self.profile_lbl.setText(f"Profil: {name}" + (" · eğri" if mode == "curve" else ""))
-        combo = getattr(self, "profile_combo", None)
-        if combo is not None:
-            idx = combo.findData(name)
-            if idx >= 0:
-                combo.blockSignals(True)
-                combo.setCurrentIndex(idx)
-                combo.blockSignals(False)
-
-        if mode == "curve":
-            self._active_curve = normalize_curve(profile.get("curve"))
-            self._curve_last_pct = None
-            self._curve_timer.start(3000)
-            self._curve_tick()
-        elif mode == "auto":
-            self._stop_curve()
-            self.run_root(["fan", "auto"], f"Profil · {name} (EC otomatik)")
-        else:
-            self._stop_curve()
-            self.fan_slider.setValue(fan)
-            both = self.fan_group.button(2)
-            if both:
-                both.setChecked(True)
-            self.run_root(["fan", fan, "--fan", "both"], f"Profil · fan %{fan}")
-
-        power = _safe_int(profile.get("power", 0), 0, 100)
-        max1 = rapl_max_w("long_term") or self._max_pl_w
-        watts = max(5, int(round(max1 * power / 100.0))) if power > 0 and max1 else 0
-        if watts:
-            self.pl1_spin.setValue(watts)
-            self.pl2_spin.setValue(watts)
-            self.run_root(["power", watts, watts], f"Profil · güç {watts} W")
-
-        pl4 = _safe_int(profile.get("pl4", 0), 0, 100)
-        max4 = rapl_max_w("peak_power") or self._max_pl4_w
-        watts4 = max(5, int(round(max4 * pl4 / 100.0))) if pl4 > 0 and max4 else 0
-        if watts4:
-            self.pl4_spin.setValue(watts4)
-            self.run_root(["power", "pl4", watts4], f"Profil · PL4 {watts4} W")
-
-        brightness = _safe_int(profile.get("brightness", 0), 0, 100)
-        if brightness > 0:
-            if hasattr(self, "display_slider"):
-                self.display_slider.setValue(brightness)
-            self.run_root(["display", "brightness", brightness],
-                          f"Profil · parlaklık %{brightness}")
-
-        gov = profile.get("governor", "")
-        if gov in ("performance", "powersave"):
-            if hasattr(self, "cpu_gov"):
-                idx = self.cpu_gov.findData(gov)
-                if idx >= 0:
-                    self.cpu_gov.setCurrentIndex(idx)
-            self.run_root(["cpu", "governor", gov], f"Profil · governor {gov}")
-        else:
-            gov = ""
-
-        epp = profile.get("epp", "")
-        if epp in ("default", "performance", "balance_performance",
-                   "balance_power", "power"):
-            if hasattr(self, "cpu_epp"):
-                idx = self.cpu_epp.findData(epp)
-                if idx >= 0:
-                    self.cpu_epp.setCurrentIndex(idx)
-            self.run_root(["cpu", "epp", epp], f"Profil · EPP {epp}")
-        else:
-            epp = ""
-
-        max_freq = _safe_int(profile.get("max_freq", 0), 0, 100)
-        if 20 <= max_freq <= 100:
-            if hasattr(self, "cpu_maxfreq"):
-                self.cpu_maxfreq.setValue(max_freq)
-            self.run_root(["cpu", "max", max_freq], f"Profil · max %{max_freq}")
-        else:
-            max_freq = 0
-
-        cores = _safe_int(profile.get("cores", 0), 0, 1024)
-        if cores >= 1:
-            if hasattr(self, "cpu_cores"):
-                self.cpu_cores.setValue(min(cores, cpu_total_count()))
-            self.run_root(["cpu", "cores", cores], f"Profil · {cores} çekirdek")
-        else:
-            cores = 0
-
-        self._save_last_settings({
-            "name": name,
-            "fan_mode": mode if mode in ("manual", "curve", "auto") else "manual",
-            "fan": fan,
-            "curve": normalize_curve(profile.get("curve")),
-            "pl1_w": watts,
-            "pl2_w": watts,
-            "pl4_w": watts4,
-            "brightness": brightness,
-            "governor": gov,
-            "epp": epp,
-            "max_freq": max_freq,
-            "cores": cores,
-        }, manual=manual)
-        self.toast(f"Profil: {name}", ok=True)
+        if not isinstance(profile, dict):
+            return
+        mid = profile.get("id")
+        mode = self._mode_by_id(mid) if mid else None
+        if mode is None:
+            name = profile.get("name")
+            mode = next((m for m in self.mode_store.get("modes", [])
+                         if m.get("name") == name), None)
+        if mode is None:
+            self.log(f"Profil bulunamadı: {profile.get('name', '?')}")
+            return
+        self.select_mode(mode["id"])
 
     def _toggle_auto_profiles(self, checked):
-        self.settings["auto_profiles"] = bool(checked)
-        self.settings["manual_mode"] = False
-        save_settings(self.settings)
-        self._last_source = None
-        self._last_profile_key = None
         if checked:
-            self._auto_profile_check(force=True)
-        self.sync_autoprofile()
-        self._rebuild_tray_menu()
-
-    def _auto_profile_check(self, force=False):
-        if not getattr(self, "auto_profile_cb", None) or not self.auto_profile_cb.isChecked():
+            self.select_mode(modelib.AUTO_ID)
             return
-        if not self.helper.active or not self.profiles:
-            return
-        online = ac_online()
-        if online is None:
-            return
-        source = "ac" if online else "bat"
-        game = game_running_py()
-        key = (source, game)
-        # Manuel/son ayar korunuyorsa uygulama acilisinda veya sonradan
-        # otomatik profil uygulama; kullanici profili acikca degistirene kadar koru.
-        if not force and self.settings.get("manual_mode", False):
-            self._last_profile_key = key
-            self._last_source = source
-            return
-        # Ilk kontrolde yalnizca mevcut durumu kaydet; uygulama acilisi
-        # servisin zaten uyguladigi ayarlari ezmesin.
-        if not force and self._last_profile_key is None:
-            self._last_profile_key = key
-            self._last_source = source
-            return
-        if key == self._last_profile_key:
-            return
-        self._last_profile_key = key
-        self._last_source = source
-        order = ("game", source) if game else (source,)
-        for bind in order:
-            for prof in self.profiles:
-                if bind in (prof.get("bind") or []):
-                    tag = "OYUN" if bind == "game" else bind.upper()
-                    self.log(f"Otomatik profil: {prof['name']} ({tag})")
-                    self.apply_profile(prof, manual=False)
-                    return
+        target = next((m for m in self.mode_store.get("modes", [])
+                       if m.get("id") == "u:last-v1"), None)
+        if target is None:
+            target = next((m for m in self.mode_store.get("modes", [])
+                           if m.get("id") == "builtin:balanced"), None)
+        if target is None and self.mode_store.get("modes"):
+            target = self.mode_store["modes"][0]
+        if target is not None:
+            self.select_mode(target["id"])
 
     def apply_power_limits(self):
         pl1 = self.pl1_spin.value()
@@ -4961,17 +5115,22 @@ class Main(QMainWindow):
 
     # ---- ozel fan profilleri ----
     def _save_profiles(self):
-        if not save_json(PROFILES_FILE, self.profiles):
+        caps = mode_caps_now()
+        self.mode_caps = caps
+        self.mode_store = modelib.sync_store_from_legacy(
+            self.mode_store, self.profiles, caps)
+        if not modelib.save_store(PROFILES_FILE, self.mode_store):
             self.toast("Profil dosyası yazılamadı", ok=False)
-        # Yeni/degisen AC-pil/oyun atamasi bir sonraki kontrolde uygulanabilsin.
-        self._last_source = None
-        self._last_profile_key = None
-        self.sync_autoprofile()
+        self.profiles = modelib.legacy_profiles(self.mode_store, caps)
+        active = self.mode_store.get("active", modelib.AUTO_ID)
+        self.settings["manual_mode"] = (active != modelib.AUTO_ID)
+        self.settings["auto_profiles"] = (active == modelib.AUTO_ID)
+        save_settings(self.settings)
+        self._rebuild_mode_cards()
+        self._rebuild_profile_buttons()
         if hasattr(self, "tray_menu"):
             self._rebuild_tray_menu()
-        if (hasattr(self, "auto_profile_cb") and self.auto_profile_cb.isChecked()
-                and not self.settings.get("manual_mode", False)):
-            self._auto_profile_check(force=True)
+        self.sync_autoprofile()
 
     def _rebuild_profile_buttons(self):
         combo = getattr(self, "profile_combo", None)
@@ -5022,6 +5181,10 @@ class Main(QMainWindow):
             if dlg.exec() == QDialog.DialogCode.Accepted:
                 new = dlg.values()
                 new["builtin"] = bool(prof.get("builtin"))
+                new["id"] = prof.get("id")
+                new["description"] = prof.get("description", "")
+                new["icon"] = prof.get("icon", "custom")
+                new["color"] = prof.get("color", "#4f8cff")
                 for i, p in enumerate(self.profiles):
                     if p is prof or p["name"] == prof["name"]:
                         self.profiles[i] = new
@@ -5039,10 +5202,7 @@ class Main(QMainWindow):
             self._rebuild_profile_buttons()
             self.toast(f"Profil silindi: {prof['name']}")
         elif act is reset:
-            self.profiles = [dict(p) for p in DEFAULT_PROFILES]
-            self._save_profiles()
-            self._rebuild_profile_buttons()
-            self.toast("Varsayılan profiller geri yüklendi")
+            self.reset_profiles()
 
     def _add_profile(self):
         dlg = ProfileDialog(self)
@@ -5054,10 +5214,10 @@ class Main(QMainWindow):
             return
         self.profiles.append(prof)
         self._save_profiles()
-        self._rebuild_profile_buttons()
-        combo = getattr(self, "profile_combo", None)
-        if combo is not None:
-            combo.setCurrentIndex(combo.findData(prof["name"]))
+        new_mode = next((m for m in self.mode_store.get("modes", [])
+                         if m.get("name") == prof["name"]), None)
+        if new_mode:
+            self.select_mode(new_mode["id"])
         self.toast(f"Yeni profil eklendi: {prof['name']}")
 
     # ---- fiziksel fan/profil tusu ----
@@ -5250,6 +5410,7 @@ class Main(QMainWindow):
 
     def refresh(self):
         self._read_thermal()
+        self._refresh_mode_ui()
         self._update_tray_summary()
         self._sync_kbd_from_conf(update_ui=True, persist=True)
         self._update_kb_status()

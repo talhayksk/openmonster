@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.3.1-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.4.0-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -25,25 +25,31 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   fan devri ve duty; RAM; disk sağlığı/sıcaklığı/okuma-yazma; batarya; PL1/PL2/PL4.
 - **Fan kontrolü:** EC universal fan tablosu (`0x0F00..0x0F5F`) + doğrudan
   `0x1804` / `0x1809` yazımı. CPU/GPU fanını ayrı ayrı veya birlikte sürme.
-- **Fan profilleri (Profil 2.0):** Sessiz / Dengeli / Performans hazır gelir.
-  Kontroller ekranından **＋ Yeni** ile ad, sabit fan hızı veya sıcaklık
-  eğrisi, güç limiti, ekran parlaklığı, CPU governor/EPP, maksimum frekans ve
-  çekirdek sayısı içeren profiller oluşturun. Profillere sağ tıklayıp
-  düzenleyin/silin. Profiller `~/.config/openmonster/profiles.json` içinde
-  saklanır.
+- **Modlar / profiller (v2):** Ana sayfada tek tıkla uygulanan mod kartları:
+  Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
+  Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
+  güç limitleri, CPU governor/EPP/frekans/çekirdek ve ekran parlaklığını birlikte
+  taşır; bir grubu boş bırakmak o ayara dokunmamak demektir. “Otomatik” modu
+  AC/pil/oyun kurallarına göre mod seçer (oyun varsayılan olarak yalnız AC’de).
+  Eski `profiles.json` v1 profilleri ilk açılışta `profiles.json.v1.bak`
+  yedeğiyle kayıpsız v2’ye taşınır; Kontroller ekranındaki mevcut profil
+  düzenleme alanları korunur. Mod tanımları `~/.config/openmonster/profiles.json`
+  içinde saklanır, root servisi derlenmiş v2 yapılandırmasını `flock` ve
+  `/run/openmonster/state.json` durumuyla uygular.
 - **Fan eğrisi editörü:** Sürüklenebilir noktalarla sıcaklık→fan eğrisi.
   Eğri, en sıcak CPU/GPU sensörüne göre 3 saniyede bir uygulanır; 70 °C
   üstünde güvenlik için en az %40 fan zorunludur.
-- **AC/pil otomasyonu ve kalıcı ayarlar:** Profillere “AC” ve/veya “pil” atayın;
-  güç kaynağı değiştiğinde uygun profil otomatik uygulanır. Ayrıca son yaptığınız
-  fan, güç, parlaklık, CPU ve webcam ayarları kaydedilir; `monster-ctrl-profile`
-  root servisi bunları **bilgisayar her açıldığında** siz değiştirene kadar
-  otomatik uygular. Servis `acpi_call` ve `uniwill-laptop` modüllerini de yükler;
+- **AC/pil otomasyonu ve kalıcı ayarlar:** “Otomatik” moddayken AC, pil ve oyun
+  durumuna göre mod seçilir; belirli bir mod kartı seçiliyken AC/pil geçişi bu
+  seçimi ezmez. Son yaptığınız manuel fan, güç, parlaklık, CPU ve webcam
+  ayarları “Son ayarlar” modunda saklanır; `monster-ctrl-profile` root servisi
+  bunları **bilgisayar her açıldığında** siz değiştirene kadar otomatik uygular. Servis `acpi_call` ve `uniwill-laptop` modüllerini de yükler;
   fan RPM/görev telemetrisi paket kurulumundan sonra yeniden başlatma beklemeden
   çalışır. Bu, TCC’nin kalıcı profil davranışına karşılık gelir.
 - **Sistem tepsisi:** Pencereyi kapatmak uygulamayı kapatmaz; arka planda
   çalışır. Tepsi menüsünden uygulamayı açmadan RAM/sistem temizleyebilir,
-  klavye rengi ve animasyonu seçebilir, fan profili uygulayabilirsiniz.
+  klavye rengi ve animasyonu seçebilir, mod kartlarını veya EC otomatik fanı
+  uygulayabilirsiniz.
 - **GitHub güncellemeleri:** Kenar çubuğundaki **Güncelleme** sayfası GitHub
   Releases API’sinden son sürümü denetler. Açılışta sessiz denetim varsayılan
   olarak açıktır; yeni sürüm varsa menüde işaretlenir. Dağıtımınıza uygun
@@ -60,8 +66,10 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   `kbd status --json`; etkileşimli terminal paneli `monsterctl tui`.
 - **Kısayol komutları:** `monsterctl hotkey kbd-toggle|kbd-color …|fan-silent|
   fan-balanced|fan-performance` (KDE global kısayollarına atanabilir).
-- **Akıllı oyun profili:** Profil “Oyun çalışırken” olarak bağlanabilir;
-  `gamescope`/`wine`/`proton` süreçleri algılanınca otomatik uygulanır.
+- **Akıllı oyun profili:** “Otomatik” modda Oyun kuralı `gamescope`/`wine`/
+  `proton` süreçleri algılanınca uygulanır; kısa süreli açılışlarda zıplamayı
+  önlemek için 10 saniyelik bekleme vardır ve varsayılan olarak yalnız AC’de
+  çalışır.
 - **Metrik günlüğü:** Servis 30 saniyede bir `/var/log/openmonster-metrics.csv`
   dosyasına sıcaklık/fan/batarya kaydı yazar (logrotate ile döndürülür).
 - **Ekranı açık tut:** Sistem sayfasından veya tray menüsünden 30 dk–3 sa hazır
@@ -72,8 +80,8 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   döndüren “Sıfırla” düğmesi bulunur: fan → EC otomatik, klavye → beyaz %100,
   batarya → şarj limiti kapalı, güç limitleri → Dengeli değerleri ve stok PL4
   (215 W), CPU → `powersave` / `balance_performance` / %100 / tüm çekirdekler,
-  ekran → %100, webcam → sürücü varsayılanları, profiller → varsayılan üç
-  profil.
+  ekran → %100, webcam → sürücü varsayılanları, modlar → varsayılan mod
+  kataloğu.
 - **Batarya:** Şarj limiti (%10–100 veya kapalı) ve hazır profiller:
   Tam / Dengeli %90 / Sabit %80.
 - **CPU güç limitleri:** intel-rapl üzerinden PL1/PL2/PL4.
@@ -108,7 +116,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.3.1-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.4.0-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -122,7 +130,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.3.1-1_amd64.deb
+sudo apt install ./openmonster_1.4.0-1_amd64.deb
 openmonster
 ```
 
@@ -136,7 +144,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.3.1-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.4.0-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -146,8 +154,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.3.1-portable-x86_64.tar.gz
-cd openmonster-1.3.1-portable
+tar -xzf openmonster-1.4.0-portable-x86_64.tar.gz
+cd openmonster-1.4.0-portable
 sudo ./install.sh
 openmonster
 ```

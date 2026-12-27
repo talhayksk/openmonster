@@ -20,6 +20,8 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <time.h>
+#include <stdarg.h>
+#include <sys/file.h>
 #include <linux/input.h>
 
 #define ACPI_CALL_PATH   "/proc/acpi/call"
@@ -1456,8 +1458,10 @@ static int cmd_fanprofile(int argc, char **argv)
 
 // ---------- kalici otomatik profil / webcam servisi ----------
 #define AUTO_CURVE_MAX 16
+#define AUTO_MAX_MODES 32
 
 typedef struct {
+	char id[64];            // v2 mod kimligi (builtin:... / u:...) veya bos
 	char name[64];
 	char fan_mode[16];      // manual | curve | auto
 	int fan;
@@ -1473,8 +1477,15 @@ typedef struct {
 
 typedef struct {
 	int enabled;            // AC/pil otomasyonu acik mi
-	int manual;             // son elle yapilan ayar, kaynak profilini gecersiz kilar
+	int manual;             // v1: son elle yapilan ayar, kaynak profilini gecersiz kilar
 	auto_profile_t last, ac, bat, game;
+	int version;            // 1 = eski last/ac/bat/game, 2 = active + modes[] + rules
+	char active[64];
+	char rule_ac[64], rule_bat[64], rule_game[64];
+	int game_on_battery;
+	int dwell_seconds;
+	auto_profile_t modes[AUTO_MAX_MODES];
+	int mode_count;
 	char game_process[256];
 	int web_enabled;
 	char web_device[64];
@@ -1516,6 +1527,8 @@ static void auto_profile_defaults(auto_profile_t *p)
 static void auto_config_defaults(auto_config_t *c)
 {
 	memset(c, 0, sizeof(*c));
+	c->version = 1;
+	c->dwell_seconds = 10;
 	auto_profile_defaults(&c->last);
 	auto_profile_defaults(&c->ac);
 	auto_profile_defaults(&c->bat);
@@ -1530,6 +1543,8 @@ static void auto_profile_key(auto_profile_t *p, const char *key, const char *val
 		if (strcmp(val, "manual") == 0 || strcmp(val, "curve") == 0 ||
 		    strcmp(val, "auto") == 0)
 			auto_copy_str(p->fan_mode, sizeof(p->fan_mode), val);
+		else if (strcmp(val, "ec_auto") == 0)
+			auto_copy_str(p->fan_mode, sizeof(p->fan_mode), "auto");
 	} else if (strcmp(key, "fan") == 0) {
 		if (parse_int_range(val, 0, 100, &v) == 0) p->fan = v;
 	} else if (strcmp(key, "curve") == 0) {
@@ -1555,6 +1570,36 @@ static void auto_profile_key(auto_profile_t *p, const char *key, const char *val
 		if (parse_int_range(val, 0, 100, &v) == 0) p->max_freq = v;
 	} else if (strcmp(key, "cores") == 0) {
 		if (parse_int_range(val, 0, 1024, &v) == 0) p->cores = v;
+	}
+}
+
+static int auto_valid_id(const char *id)
+{
+	if (!id || !*id || strlen(id) >= 64) return 0;
+	if (strncmp(id, "builtin:", 8) == 0 || strncmp(id, "u:", 2) == 0) {
+		for (const char *p = id; *p; p++) {
+			if (!(isalnum((unsigned char)*p) || *p == ':' || *p == '_' ||
+			      *p == '-'))
+				return 0;
+		}
+		return 1;
+	}
+	return 0;
+}
+
+static void auto_mode_key(auto_config_t *c, const char *key, const char *val)
+{
+	if (strncmp(key, "mode_", 5) != 0) return;
+	const char *p = key + 5;
+	char *end = NULL;
+	long idx = strtol(p, &end, 10);
+	if (end == p || *end != '_' || idx < 0 || idx >= AUTO_MAX_MODES) return;
+	const char *rest = end + 1;
+	if (strcmp(rest, "id") == 0) {
+		if (auto_valid_id(val))
+			auto_copy_str(c->modes[idx].id, sizeof(c->modes[idx].id), val);
+	} else {
+		auto_profile_key(&c->modes[idx], rest, val);
 	}
 }
 
@@ -1611,6 +1656,9 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 	FILE *f = fopen(path, "r");
 	if (!f) return -1;
 
+	int saw_enabled = 0;
+	int max_mode_idx = -1;
+	int bad_version = 0;
 	char line[8192];
 	while (fgets(line, sizeof(line), f)) {
 		trim(line);
@@ -1622,12 +1670,48 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 		trim(key);
 		trim(val);
 
-		if (strcmp(key, "enabled") == 0) {
+		if (strcmp(key, "version") == 0) {
 			int v;
-			if (parse_int_range(val, 0, 1, &v) == 0) c->enabled = v;
+			if (parse_int_range(val, 1, 2, &v) != 0) bad_version = 1;
+			else c->version = v;
+		} else if (strcmp(key, "enabled") == 0) {
+			int v;
+			if (parse_int_range(val, 0, 1, &v) == 0) {
+				c->enabled = v;
+				saw_enabled = 1;
+			}
 		} else if (strcmp(key, "manual") == 0) {
 			int v;
 			if (parse_int_range(val, 0, 1, &v) == 0) c->manual = v;
+		} else if (strcmp(key, "active") == 0) {
+			if (strcmp(val, "auto") == 0 || auto_valid_id(val))
+				auto_copy_str(c->active, sizeof(c->active), val);
+		} else if (strcmp(key, "rule_ac") == 0) {
+			if (auto_valid_id(val))
+				auto_copy_str(c->rule_ac, sizeof(c->rule_ac), val);
+		} else if (strcmp(key, "rule_bat") == 0) {
+			if (auto_valid_id(val))
+				auto_copy_str(c->rule_bat, sizeof(c->rule_bat), val);
+		} else if (strcmp(key, "rule_game") == 0) {
+			if (auto_valid_id(val))
+				auto_copy_str(c->rule_game, sizeof(c->rule_game), val);
+		} else if (strcmp(key, "game_on_battery") == 0) {
+			int v;
+			if (parse_int_range(val, 0, 1, &v) == 0) c->game_on_battery = v;
+		} else if (strcmp(key, "dwell_seconds") == 0) {
+			int v;
+			if (parse_int_range(val, 0, 120, &v) == 0) c->dwell_seconds = v;
+		} else if (strcmp(key, "mode_count") == 0) {
+			int v;
+			if (parse_int_range(val, 0, AUTO_MAX_MODES, &v) == 0) c->mode_count = v;
+		} else if (strncmp(key, "mode_", 5) == 0) {
+			const char *p = key + 5;
+			char *end = NULL;
+			long idx = strtol(p, &end, 10);
+			if (end != p && *end == '_' && idx >= 0 && idx < AUTO_MAX_MODES) {
+				if (idx > max_mode_idx) max_mode_idx = (int)idx;
+				auto_mode_key(c, key, val);
+			}
 		} else if (strncmp(key, "last_", 5) == 0) {
 			auto_profile_key(&c->last, key + 5, val);
 		} else if (strncmp(key, "ac_", 3) == 0) {
@@ -1643,6 +1727,13 @@ static int parse_auto_config(const char *path, auto_config_t *c)
 		}
 	}
 	fclose(f);
+	if (bad_version) return -1;
+	if (c->version >= 2) {
+		if (!saw_enabled) c->enabled = 1;
+		if (c->mode_count == 0 && max_mode_idx >= 0)
+			c->mode_count = max_mode_idx + 1;
+		if (c->active[0] == '\0') auto_copy_str(c->active, sizeof(c->active), "auto");
+	}
 	return 0;
 }
 
@@ -1764,9 +1855,39 @@ static int game_running(const char *extra_csv)
 	return found;
 }
 
+static auto_profile_t *auto_find_mode(auto_config_t *c, const char *id)
+{
+	if (!c || !id || !*id) return NULL;
+	int n = c->mode_count;
+	if (n < 0) n = 0;
+	if (n > AUTO_MAX_MODES) n = AUTO_MAX_MODES;
+	for (int i = 0; i < n; i++) {
+		if (strcmp(c->modes[i].id, id) == 0)
+			return &c->modes[i];
+	}
+	return NULL;
+}
+
 static auto_profile_t *auto_pick_profile(auto_config_t *c, int ac, int manual, int game)
 {
 	if (!c->enabled) return NULL;
+	if (c->version >= 2) {
+		if (strcmp(c->active, "auto") == 0) {
+			auto_profile_t *p = NULL;
+			if (game && (ac || c->game_on_battery)) {
+				p = auto_find_mode(c, c->rule_game);
+				if (p && !auto_profile_present(p)) p = NULL;
+			}
+			if (!p) {
+				p = auto_find_mode(c, ac ? c->rule_ac : c->rule_bat);
+				if (p && !auto_profile_present(p)) p = NULL;
+			}
+			return p;
+		}
+		auto_profile_t *p = auto_find_mode(c, c->active);
+		if (!p || !auto_profile_present(p)) return NULL;
+		return p;
+	}
 	if (manual && auto_profile_present(&c->last)) return &c->last;
 	if (game && auto_profile_present(&c->game)) return &c->game;
 	auto_profile_t *src = ac ? &c->ac : &c->bat;
@@ -1828,46 +1949,136 @@ static int auto_curve_tick(const auto_profile_t *p, int *inited, int *last_targe
 	return 0;
 }
 
+typedef struct {
+	int count;
+	char errors[8][192];
+} apply_result_t;
+
+static void apply_result_init(apply_result_t *r)
+{
+	if (!r) return;
+	memset(r, 0, sizeof(*r));
+}
+
+static void apply_result_add(apply_result_t *r, const char *fmt, ...)
+{
+	if (!r || r->count >= 8) return;
+	va_list ap;
+	va_start(ap, fmt);
+	vsnprintf(r->errors[r->count], sizeof(r->errors[0]), fmt, ap);
+	va_end(ap);
+	fprintf(stderr, "autoprofile: %s\n", r->errors[r->count]);
+	r->count++;
+}
+
+#define AUTO_RUN_DIR "/run/openmonster"
+#define AUTO_LOCK_PATH AUTO_RUN_DIR "/apply.lock"
+#define AUTO_STATE_PATH AUTO_RUN_DIR "/state.json"
+
+static int auto_lock_acquire(void)
+{
+	(void)mkdir(AUTO_RUN_DIR, 0755);
+	int fd = open(AUTO_LOCK_PATH, O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+	if (fd < 0) return -1;
+	while (flock(fd, LOCK_EX) != 0) {
+		if (errno != EINTR) { close(fd); return -1; }
+	}
+	return fd;
+}
+
+static void auto_lock_release(int fd)
+{
+	if (fd < 0) return;
+	(void)flock(fd, LOCK_UN);
+	close(fd);
+}
+
+static void apply_rapl_mode(const char *kind, int watts, int fan_failed,
+			    apply_result_t *res)
+{
+	if (watts <= 0) return;
+	if (fan_failed) {
+		int idx = rapl_find_constraint(kind);
+		long long cur = idx >= 0 ? rapl_read_uw(idx) : -1;
+		if (cur < 0 || (long long)watts * 1000000 > cur) {
+			apply_result_add(res, "fan basarisiz: %s %dW yukseltilmedi",
+					 kind, watts);
+			return;
+		}
+	}
+	if (rapl_set_w(kind, watts) != 0)
+		apply_result_add(res, "%s %dW yazilamadi", kind, watts);
+}
+
 static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
-			      int *curve_last, int *fan_touched)
+			      int *curve_last, int *fan_touched,
+			      apply_result_t *res)
 {
 	if (!p) return 0;
+	if (!res) {
+		static apply_result_t dummy;
+		res = &dummy;
+		apply_result_init(res);
+	}
 	printf("autoprofile: profil '%s' uygulaniyor\n",
 	       p->name[0] ? p->name : "son ayarlar");
 	fflush(stdout);
 
+	int fan_failed = 0;
 	if (strcmp(p->fan_mode, "curve") == 0 && p->curve_len > 0) {
 		*curve_inited = 0;
 		*curve_last = -1;
-		if (auto_curve_tick(p, curve_inited, curve_last) == 0)
+		if (auto_curve_tick(p, curve_inited, curve_last) == 0) {
 			*fan_touched = 1;
+		} else {
+			fan_failed = 1;
+			apply_result_add(res, "fan egrisi uygulanamadi");
+		}
 	} else if (strcmp(p->fan_mode, "auto") == 0) {
-		if (fan_restore_backup() == 0) *fan_touched = 0;
+		if (access(TABLE_BACKUP_PATH, F_OK) == 0) {
+			if (fan_restore_backup() == 0) {
+				*fan_touched = 0;
+			} else {
+				fan_failed = 1;
+				apply_result_add(res, "EC fan tablolari geri yuklenemedi");
+			}
+		} else {
+			*fan_touched = 0;
+		}
 	} else if (strcmp(p->fan_mode, "manual") == 0) {
-		if (fan_set_pct_direct(p->fan) == 0) *fan_touched = 1;
-		else fprintf(stderr, "autoprofile: fan %d%% yazilamadi\n", p->fan);
+		if (fan_set_pct_direct(p->fan) == 0) {
+			*fan_touched = 1;
+		} else {
+			fan_failed = 1;
+			apply_result_add(res, "fan %d%% yazilamadi", p->fan);
+		}
 	}
 
-	if (p->pl1_w > 0) rapl_set_w("long_term", p->pl1_w);
-	if (p->pl2_w > 0) rapl_set_w("short_term", p->pl2_w);
-	if (p->pl4_w > 0) rapl_set_w("peak_power", p->pl4_w);
+	apply_rapl_mode("long_term", p->pl1_w, fan_failed, res);
+	apply_rapl_mode("short_term", p->pl2_w, fan_failed, res);
+	apply_rapl_mode("peak_power", p->pl4_w, fan_failed, res);
 
 	if (p->brightness > 0) {
 		char b[16];
 		char *av[] = { (char *)"display", (char *)"brightness", b, NULL };
 		snprintf(b, sizeof(b), "%d", p->brightness);
-		cmd_display(3, av);
+		if (cmd_display(3, av) != 0)
+			apply_result_add(res, "ekran parlakligi %d%% yazilamadi", p->brightness);
 	}
-	if (p->governor[0])
-		cpu_apply_choice("scaling_governor", "scaling_available_governors",
-				 p->governor, "governor");
-	if (p->epp[0])
-		cpu_apply_choice("energy_performance_preference",
-				 "energy_performance_available_preferences",
-				 p->epp, "EPP");
-	if (p->max_freq >= 20) cpu_set_max_pct(p->max_freq);
-	if (p->cores >= 1) cpu_set_cores(p->cores);
-	return 0;
+	if (p->governor[0] &&
+	    cpu_apply_choice("scaling_governor", "scaling_available_governors",
+			     p->governor, "governor") != 0)
+		apply_result_add(res, "CPU governor '%s' yazilamadi", p->governor);
+	if (p->epp[0] &&
+	    cpu_apply_choice("energy_performance_preference",
+			     "energy_performance_available_preferences",
+			     p->epp, "EPP") != 0)
+		apply_result_add(res, "CPU EPP '%s' yazilamadi", p->epp);
+	if (p->max_freq >= 20 && cpu_set_max_pct(p->max_freq) != 0)
+		apply_result_add(res, "CPU maksimum frekansi %%%d yazilamadi", p->max_freq);
+	if (p->cores >= 1 && cpu_set_cores(p->cores) != 0)
+		apply_result_add(res, "CPU cekirdek sayisi %d yazilamadi", p->cores);
+	return res->count ? 1 : 0;
 }
 
 static int v4l2_run(const char *dev, const char *setarg)
@@ -1934,13 +2145,79 @@ static void auto_print_profile(const char *label, const auto_profile_t *p)
 	       p->governor, p->epp, p->max_freq, p->cores);
 }
 
+static void json_escape_str(FILE *f, const char *s)
+{
+	fputc('"', f);
+	if (s) {
+		for (const unsigned char *p = (const unsigned char *)s; *p; p++) {
+			switch (*p) {
+			case '"':  fputs("\\\"", f); break;
+			case '\\': fputs("\\\\", f); break;
+			case '\n': fputs("\\n", f); break;
+			case '\r': fputs("\\r", f); break;
+			case '\t': fputs("\\t", f); break;
+			default:
+				if (*p < 0x20) fprintf(f, "\\u%04x", *p);
+				else fputc(*p, f);
+			}
+		}
+	}
+	fputc('"', f);
+}
+
+static void write_state_json(const auto_config_t *cfg, const auto_profile_t *cur,
+			     int ac, int game, const apply_result_t *res,
+			     int parse_ok)
+{
+	if (mkdir(AUTO_RUN_DIR, 0755) != 0 && errno != EEXIST) return;
+	char tmp[256];
+	snprintf(tmp, sizeof(tmp), AUTO_STATE_PATH ".tmp.%ld", (long)getpid());
+	FILE *f = fopen(tmp, "w");
+	if (!f) return;
+	const char *active = cfg->version >= 2 ? cfg->active
+					       : (cfg->manual ? "manual" : "auto");
+	fprintf(f, "{\"ts\":%ld,\"version\":%d,\"parse_ok\":%s,\"active\":",
+	        (long)time(NULL), cfg->version, parse_ok ? "true" : "false");
+	json_escape_str(f, active);
+	fputs(",\"resolved\":", f);
+	if (cur) json_escape_str(f, cur->id[0] ? cur->id : cur->name);
+	else fputs("null", f);
+	fputs(",\"resolved_name\":", f);
+	if (cur) json_escape_str(f, cur->name[0] ? cur->name : "-");
+	else fputs("null", f);
+	fprintf(f, ",\"source\":\"%s\",\"game\":%s,\"errors\":[",
+	        ac ? "ac" : "bat", game ? "true" : "false");
+	if (res) {
+		for (int i = 0; i < res->count; i++) {
+			if (i) fputc(',', f);
+			json_escape_str(f, res->errors[i]);
+		}
+	}
+	fputs("]}\n", f);
+	fclose(f);
+	chmod(tmp, 0644);
+	if (rename(tmp, AUTO_STATE_PATH) != 0) unlink(tmp);
+}
+
 static void auto_print_config(const auto_config_t *c)
 {
-	printf("autoprofile: enabled=%d manual=%d\n", c->enabled, c->manual);
-	auto_print_profile("last", &c->last);
-	auto_print_profile("ac", &c->ac);
-	auto_print_profile("bat", &c->bat);
-	auto_print_profile("game", &c->game);
+	if (c->version >= 2) {
+		printf("autoprofile: version=2 enabled=%d active=%s rules(ac=%s bat=%s "
+		       "game=%s game_on_battery=%d) dwell=%d modes=%d\n",
+		       c->enabled, c->active, c->rule_ac, c->rule_bat, c->rule_game,
+		       c->game_on_battery, c->dwell_seconds, c->mode_count);
+		for (int i = 0; i < c->mode_count && i < AUTO_MAX_MODES; i++) {
+			char label[96];
+			snprintf(label, sizeof(label), "[%d]", i);
+			auto_print_profile(label, &c->modes[i]);
+		}
+	} else {
+		printf("autoprofile: version=1 enabled=%d manual=%d\n", c->enabled, c->manual);
+		auto_print_profile("last", &c->last);
+		auto_print_profile("ac", &c->ac);
+		auto_print_profile("bat", &c->bat);
+		auto_print_profile("game", &c->game);
+	}
 	if (c->game_process[0]) printf("  game_process='%s'\n", c->game_process);
 	printf("  webcam: enabled=%d device='%s' brightness=%s%d contrast=%s%d "
 	       "saturation=%s%d gamma=%s%d sharpness=%s%d wb_auto=%s%d wb_temp=%s%d "
@@ -1994,11 +2271,48 @@ static void metrics_log(void)
 	fclose(f);
 }
 
+static const char *auto_profile_label(const auto_config_t *cfg,
+				      const auto_profile_t *cur)
+{
+	if (!cur) return "-";
+	if (cfg->version >= 2) return cur->id[0] ? cur->id : "-";
+	if (cur == &cfg->last) return "legacy:last";
+	if (cur == &cfg->ac) return "legacy:ac";
+	if (cur == &cfg->bat) return "legacy:bat";
+	if (cur == &cfg->game) return "legacy:game";
+	return "legacy:mode";
+}
+
+static int auto_apply_and_record(auto_config_t *cfg, auto_profile_t *cur,
+				 int source, int game_on,
+				 int *curve_inited, int *curve_last,
+				 int *fan_touched, int do_webcam,
+				 int do_kbd, const kbd_config_t *kcfg,
+				 int require_profile)
+{
+	int lockfd = auto_lock_acquire();
+	apply_result_t res;
+	apply_result_init(&res);
+	if (do_kbd && kcfg) apply_kbd_config(kcfg);
+	if (do_webcam && apply_webcam(cfg) != 0)
+		apply_result_add(&res, "webcam ayarlari uygulanamadi");
+	if (!cur && require_profile) {
+		apply_result_add(&res, "uygulanacak mod/profil yok");
+	} else if (cur) {
+		auto_apply_profile(cur, curve_inited, curve_last, fan_touched, &res);
+	}
+	write_state_json(cfg, cur, source, game_on, &res, 1);
+	auto_lock_release(lockfd);
+	return res.count ? 1 : 0;
+}
+
 static int cmd_autoprofile(int argc, char **argv)
 {
 	int interval = 3;
 	int check = 0;
 	int once = 0;
+	int check_source = -1;
+	int check_game = -1;
 	const char *path = AUTO_CONFIG_PATH;
 
 	for (int i = 1; i < argc; i++) {
@@ -2010,9 +2324,22 @@ static int cmd_autoprofile(int argc, char **argv)
 			check = 1;
 		} else if (strcmp(argv[i], "--once") == 0) {
 			once = 1;
+		} else if (strcmp(argv[i], "--source") == 0 && i + 1 < argc) {
+			const char *v = argv[++i];
+			if (strcmp(v, "ac") == 0) check_source = 1;
+			else if (strcmp(v, "bat") == 0) check_source = 0;
+			else { fprintf(stderr, "gecersiz --source: %s\n", v); return 2; }
+		} else if (strcmp(argv[i], "--game") == 0 && i + 1 < argc) {
+			int v;
+			if (parse_int_range(argv[++i], 0, 1, &v) != 0) {
+				fprintf(stderr, "--game 0 veya 1 olmali\n");
+				return 2;
+			}
+			check_game = v;
 		} else if (strcmp(argv[i], "--help") == 0 || strcmp(argv[i], "-h") == 0) {
 			printf("kullanim: monsterctl autoprofile [--interval <sn>] "
-			       "[--config <dosya>] [--check] [--once]\n");
+			       "[--config <dosya>] [--check [--source ac|bat] "
+			       "[--game 0|1]] [--once]\n");
 			return 0;
 		} else {
 			fprintf(stderr, "bilinmeyen autoprofile secenegi: %s\n", argv[i]);
@@ -2030,12 +2357,24 @@ static int cmd_autoprofile(int argc, char **argv)
 			fprintf(stderr, "autoprofile: ayar dosyasi okunamadi: %s\n", path);
 			return 1;
 		}
+		int ac = check_source >= 0 ? check_source : (ac_online_c() == 1);
+		int gm = check_game >= 0 ? check_game : game_running(cfg.game_process);
+		auto_profile_t *cur = auto_pick_profile(&cfg, ac, cfg.manual, gm);
 		auto_print_config(&cfg);
 		if (kcfg.has_brightness || kcfg.has_color)
 			printf("  klavye: parlaklik=%s%d R=%d G=%d B=%d (dosya=%s)\n",
 			       kcfg.has_brightness ? "" : "-", kcfg.brightness,
 			       kcfg.r, kcfg.g, kcfg.b, KBD_CONFIG_PATH);
-		return 0;
+		printf("VERSION=%d\n", cfg.version);
+		if (cfg.version >= 2)
+			printf("ACTIVE=%s\n", cfg.active[0] ? cfg.active : "auto");
+		else
+			printf("ACTIVE=legacy-%s\n", cfg.manual ? "manual" : "auto");
+		printf("RESOLVED=%s\n", auto_profile_label(&cfg, cur));
+		printf("RESOLVED_NAME=%s\n", cur ? (cur->name[0] ? cur->name : "-") : "-");
+		printf("SOURCE=%s\n", ac ? "ac" : "bat");
+		printf("GAME=%d\n", gm);
+		return cur ? 0 : 1;
 	}
 
 	struct stat st, kst;
@@ -2051,21 +2390,25 @@ static int cmd_autoprofile(int argc, char **argv)
 		kbd_size = kst.st_size;
 	}
 
-	int source = ac_online_c();
-	if (source < 0) source = 0;
+	int source_raw = ac_online_c();
+	int source = source_raw == 1 ? 1 : 0;
 	int game_on = game_running(cfg.game_process);
+	int game_candidate = game_on;
+	time_t game_candidate_since = time(NULL);
 	int curve_inited = 0, curve_last = -1, fan_touched = 0;
-	auto_profile_t *current = auto_pick_profile(&cfg, source == 1, cfg.manual, game_on);
+	auto_profile_t *current = auto_pick_profile(&cfg, source, cfg.manual, game_on);
 
 	if (once) {
-		apply_kbd_config(&kcfg);
-		if (!current) {
-			fprintf(stderr, "autoprofile: uygulanacak profil yok (%s)\n", path);
+		if (!loaded) {
+			fprintf(stderr, "autoprofile: ayar dosyasi okunamadi: %s\n", path);
 			return 1;
 		}
-		apply_webcam(&cfg);
-		auto_apply_profile(current, &curve_inited, &curve_last, &fan_touched);
-		return 0;
+		int rc = auto_apply_and_record(&cfg, current, source, game_on,
+					       &curve_inited, &curve_last,
+					       &fan_touched, 1, 1, &kcfg, 1);
+		if (!current)
+			fprintf(stderr, "autoprofile: uygulanacak profil yok (%s)\n", path);
+		return rc;
 	}
 
 	struct sigaction sa = { 0 };
@@ -2078,9 +2421,16 @@ static int cmd_autoprofile(int argc, char **argv)
 	       interval, source == 1 ? "AC" : "pil", path);
 	fflush(stdout);
 	if (loaded) {
-		apply_webcam(&cfg);
-		if (current) auto_apply_profile(current, &curve_inited, &curve_last,
-						&fan_touched);
+		auto_apply_and_record(&cfg, current, source, game_on,
+				      &curve_inited, &curve_last, &fan_touched,
+				      1, 0, NULL, 0);
+	} else {
+		int lockfd = auto_lock_acquire();
+		apply_result_t res;
+		apply_result_init(&res);
+		apply_result_add(&res, "ayar dosyasi okunamadi");
+		write_state_json(&cfg, NULL, source, game_on, &res, 0);
+		auto_lock_release(lockfd);
 	}
 	apply_kbd_config(&kcfg);
 
@@ -2126,21 +2476,24 @@ static int cmd_autoprofile(int argc, char **argv)
 			}
 			if (ok) {
 				cfg = next;
-				printf("autoprofile: ayarlar yeniden yuklendi (enabled=%d manual=%d)\n",
-				       cfg.enabled, cfg.manual);
+				printf("autoprofile: ayarlar yeniden yuklendi "
+				       "(version=%d%s)\n", cfg.version,
+				       cfg.version >= 2 ? "" : " v1");
 				fflush(stdout);
-				apply_webcam(&cfg);
 				game_on = game_running(cfg.game_process);
-				current = auto_pick_profile(&cfg, source == 1, cfg.manual, game_on);
-				if (current) {
-					curve_inited = 0;
-					curve_last = -1;
-					auto_apply_profile(current, &curve_inited, &curve_last,
-							   &fan_touched);
-				} else if (fan_touched) {
+				game_candidate = game_on;
+				game_candidate_since = time(NULL);
+				current = auto_pick_profile(&cfg, source, cfg.manual, game_on);
+				curve_inited = 0;
+				curve_last = -1;
+				if (!current && fan_touched) {
 					fan_restore_backup();
 					fan_touched = 0;
 				}
+				auto_apply_and_record(&cfg, current, source, game_on,
+						      &curve_inited, &curve_last,
+						      &fan_touched, 1, 0, NULL,
+						      !current);
 			} else {
 				auto_config_defaults(&cfg);
 				current = NULL;
@@ -2148,8 +2501,15 @@ static int cmd_autoprofile(int argc, char **argv)
 					fan_restore_backup();
 					fan_touched = 0;
 				}
-				printf("autoprofile: ayar dosyasi yok/gecersiz; profil uygulanmiyor\n");
+				printf("autoprofile: ayar dosyasi yok/gecersiz; "
+				       "profil uygulanmiyor\n");
 				fflush(stdout);
+				int lockfd = auto_lock_acquire();
+				apply_result_t res;
+				apply_result_init(&res);
+				apply_result_add(&res, "ayar dosyasi okunamadi");
+				write_state_json(&cfg, NULL, source, game_on, &res, 0);
+				auto_lock_release(lockfd);
 			}
 		}
 
@@ -2157,26 +2517,50 @@ static int cmd_autoprofile(int argc, char **argv)
 		if (ac_tick % 2 == 0) {
 			int now = ac_online_c();
 			int now_game = game_running(cfg.game_process);
-			int ac_changed = (now >= 0 && now != source);
-			int game_changed = (now_game != game_on);
+			int ac_changed = (now >= 0 && now != source_raw);
+			time_t nowt = time(NULL);
+			if (now_game != game_candidate) {
+				game_candidate = now_game;
+				game_candidate_since = nowt;
+			}
+			int game_changed = 0;
+			int dwell = cfg.version >= 2 ? cfg.dwell_seconds : 0;
+			if (game_candidate != game_on &&
+			    (dwell <= 0 || nowt - game_candidate_since >= dwell)) {
+				game_on = game_candidate;
+				game_changed = 1;
+			}
 			if (ac_changed || game_changed) {
-				if (ac_changed) source = now;
-				if (game_changed) game_on = now_game;
+				if (ac_changed) {
+					source_raw = now;
+					source = now == 1 ? 1 : 0;
+				}
 				printf("autoprofile: kaynak %s%s%s -> profil seciliyor\n",
 				       source == 1 ? "AC" : "pil",
 				       game_changed ? (game_on ? " +oyun" : " (oyun bitti)") : "",
 				       "");
 				fflush(stdout);
-				current = auto_pick_profile(&cfg, source == 1, 0, game_on);
-				curve_inited = 0;
-				curve_last = -1;
-				if (current) {
-					auto_apply_profile(current, &curve_inited, &curve_last,
-							   &fan_touched);
-				} else if (fan_touched) {
-					fan_restore_backup();
-					fan_touched = 0;
+				auto_profile_t *prev = current;
+				current = auto_pick_profile(&cfg, source, cfg.manual, game_on);
+				int need_apply = (current != prev) || cfg.version < 2 ||
+					(cfg.version >= 2 && strcmp(cfg.active, "auto") == 0);
+				int lockfd = auto_lock_acquire();
+				apply_result_t res;
+				apply_result_init(&res);
+				if (need_apply) {
+					curve_inited = 0;
+					curve_last = -1;
+					if (current) {
+						auto_apply_profile(current, &curve_inited,
+								   &curve_last, &fan_touched,
+								   &res);
+					} else if (fan_touched) {
+						fan_restore_backup();
+						fan_touched = 0;
+					}
 				}
+				write_state_json(&cfg, current, source, game_on, &res, 1);
+				auto_lock_release(lockfd);
 			}
 		}
 
@@ -2184,15 +2568,19 @@ static int cmd_autoprofile(int argc, char **argv)
 		if (current && strcmp(current->fan_mode, "curve") == 0 &&
 		    current->curve_len > 0 && curve_tick >= (unsigned int)interval) {
 			curve_tick = 0;
+			int lockfd = auto_lock_acquire();
 			if (auto_curve_tick(current, &curve_inited, &curve_last) == 0)
 				fan_touched = 1;
+			auto_lock_release(lockfd);
 		}
 	}
 
 	if (fan_touched) {
 		printf("autoprofile: cikiliyor; EC fan tablolari geri yukleniyor...\n");
 		fflush(stdout);
+		int lockfd = auto_lock_acquire();
 		fan_restore_backup();
+		auto_lock_release(lockfd);
 	}
 	return 0;
 }
@@ -2458,7 +2846,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.3.1)\n");
+		printf("OpenMonster tanilama (v1.4.0)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -2988,6 +3376,12 @@ static int helper_handle(char *line){
 	else if (strcmp(tok[0], "power") == 0)   rc = cmd_power(n, tok);
 	else if (strcmp(tok[0], "display") == 0) rc = cmd_display(n, tok);
 	else if (strcmp(tok[0], "cpu") == 0)     rc = cmd_cpu(n, tok);
+	else if (strcmp(tok[0], "autoprofile") == 0) {
+		if (n == 2 && strcmp(tok[1], "--once") == 0)
+			rc = cmd_autoprofile(n, tok);
+		else
+			rc = 2;
+	}
 	else if (strcmp(tok[0], "sysconfig") == 0) rc = cmd_sysconfig(n, tok);
 	else if (strcmp(tok[0], "cleanup") == 0) rc = cmd_cleanup(n, tok);
 	else if (strcmp(tok[0], "doctor") == 0) rc = cmd_doctor(n, tok);
@@ -3091,7 +3485,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.3.1");
+		"v1.4.0");
 }
 
 static void usage(void)
@@ -3103,7 +3497,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.3.1\n");
+		printf("monster-ctl v1.4.0\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

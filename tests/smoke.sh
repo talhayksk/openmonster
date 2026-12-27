@@ -9,12 +9,12 @@ make clean >/dev/null 2>&1 || true
 make >/dev/null
 
 echo "==> Python sozdizimi"
-python3 -m py_compile gui/monstergui.py
+python3 -m py_compile gui/monstergui.py gui/modes.py
 
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.3\.1'
+echo "$ver" | grep -q 'v1\.4\.0'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true
@@ -62,7 +62,8 @@ tree = ast.parse(src)
 names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
 for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
              "game_running_py", "run_doctor", "disable_tcc",
-             "_auto_profile_check", "_restore_ui_from_last_settings",
+             "select_mode", "_refresh_mode_ui", "_rebuild_mode_cards",
+             "_mode_strip", "_restore_ui_from_last_settings",
              "reset_fan", "reset_kbd", "reset_battery",
              "reset_power_limits", "reset_cpu", "reset_display",
              "reset_webcam", "reset_profiles"):
@@ -70,7 +71,12 @@ for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
 print("  GUI fonksiyonlari mevcut")
 PY
 
+echo "==> mod v2 testleri"
+python3 tests/test_modes.py >/dev/null 2>&1
+./tests/test_modes.sh >/dev/null
+
 echo "==> paketleme dosyalari"
+test -f gui/modes.py
 test -f etc/70-openmonster-kbd.rules
 test -f etc/50-openmonster-sleep
 test -f etc/kbd.conf

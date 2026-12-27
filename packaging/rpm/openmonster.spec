@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.3.1
+Version:        1.4.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -77,6 +77,7 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 /usr/bin/monsterctl
 /usr/bin/openmonster
 /usr/share/openmonster/monstergui.py
+/usr/share/openmonster/modes.py
 /usr/share/openmonster/assets/github.svg
 /usr/share/applications/openmonster.desktop
 /usr/share/icons/hicolor/*/apps/openmonster.png
@@ -91,6 +92,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.0-1
+- Add v2 mode/profile system: built-in modes (Guc Tasarrufu, Ofis,
+  Dengeli, Performans, Eglence, Yazilimci, Oyun, En Yuksek Performans),
+  automatic AC/battery/game rules, migration from v1 profiles with
+  backup, dashboard mode cards, service-applied mode runtime config
+  with flock/state.json, and deterministic autoprofile --check.
+
 * Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.1-1
 - Fix keyboard color reverting to turquoise after suspend/resume: write
   color and brightness to both LED interfaces (rgb:kbd_backlight and
