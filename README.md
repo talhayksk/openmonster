@@ -28,14 +28,26 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
 - **Modlar / profiller (v2):** Ana sayfada tek tıkla uygulanan mod kartları:
   Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
   Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
-  güç limitleri, CPU governor/EPP/frekans/çekirdek ve ekran parlaklığını birlikte
-  taşır; bir grubu boş bırakmak o ayara dokunmamak demektir. “Otomatik” modu
+  güç limitleri (PL1/PL2/PL4 ayrı ayrı), CPU governor/EPP/frekans/çekirdek,
+  ekran parlaklığı, klavye rengi/parlaklığı, pil şarj profili ve sistem
+  ekstralarını (Fn kilidi, süper tuş, touchpad kısayolu, USB güç paylaşımı, AC
+  ile açılış) taşıyabilir; bir grubu boş bırakmak o ayara dokunmamak demektir.
+  Kartlara sağ tıklayıp düzenleyin, kopyalayın, silin veya yerleşik modu
+  sıfırlayın; “+ Yeni mod” kartı sekmeli mod editörünü açar. “Otomatik” modu
   AC/pil/oyun kurallarına göre mod seçer (oyun varsayılan olarak yalnız AC’de).
   Eski `profiles.json` v1 profilleri ilk açılışta `profiles.json.v1.bak`
-  yedeğiyle kayıpsız v2’ye taşınır; Kontroller ekranındaki mevcut profil
-  düzenleme alanları korunur. Mod tanımları `~/.config/openmonster/profiles.json`
-  içinde saklanır, root servisi derlenmiş v2 yapılandırmasını `flock` ve
-  `/run/openmonster/state.json` durumuyla uygular.
+  yedeğiyle kayıpsız v2’ye taşınır. Mod tanımları
+  `~/.config/openmonster/profiles.json` içinde saklanır, root servisi derlenmiş
+  v2 yapılandırmasını `flock` ve `/run/openmonster/state.json` durumuyla
+  uygular.
+- **Sistem ekstraları ve touchpad:** Sistem sayfasındaki “Sistem Ekstraları”
+  kartından Fn tuş kilidi, süper/Windows tuşu, **touchpad kısayolu (Fn)**,
+  USB güç paylaşımı, AC ile otomatik açılış ve pil şarj profili (Hızlı Şarj /
+  Dengeli / Sabit Yavaş Şarj) anlık değiştirilebilir. CLI:
+  `monsterctl extras status | set <ad> <0|1> | charge-profile <profil>`.
+  Touchpad kısayolu ayarı dokunmatik yüzeyin kendisini değil, Uniwill
+  sürücüsünün Fn ile touchpad değiştirme işlevini etkiler; aynı ayarlar mod
+  editörünün Ekstralar/Batarya/Klavye sekmelerinden kalıcı modlara da eklenir.
 - **Fan eğrisi editörü:** Sürüklenebilir noktalarla sıcaklık→fan eğrisi.
   Eğri, en sıcak CPU/GPU sensörüne göre 3 saniyede bir uygulanır; 70 °C
   üstünde güvenlik için en az %40 fan zorunludur.
@@ -82,8 +94,9 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   (215 W), CPU → `powersave` / `balance_performance` / %100 / tüm çekirdekler,
   ekran → %100, webcam → sürücü varsayılanları, modlar → varsayılan mod
   kataloğu.
-- **Batarya:** Şarj limiti (%10–100 veya kapalı) ve hazır profiller:
-  Tam / Dengeli %90 / Sabit %80.
+- **Batarya:** Şarj limiti (%10–100 veya kapalı), hazır limit profilleri
+  (Tam / Dengeli %90 / Sabit %80) ve tuxedo_keyboard pil şarj profili
+  (Hızlı Şarj / Dengeli / Sabit Yavaş Şarj).
 - **CPU güç limitleri:** intel-rapl üzerinden PL1/PL2/PL4.
 - **CPU performans:** governor (performance/powersave), EPP, maksimum frekans
   yüzdesi ve çevrimiçi çekirdek sayısı; CLI ve profillerden yönetilebilir.

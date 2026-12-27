@@ -43,6 +43,9 @@ for line in sys.stdin:
 '
 fi
 
+echo "==> extras status"
+./monsterctl extras status | grep -q '^touchpad_toggle='
+
 echo "==> awake status --json"
 aw="$(./monsterctl awake status --json 2>/dev/null || true)"
 if ! printf '%s' "$aw" | python3 -c '
@@ -59,11 +62,13 @@ python3 - <<'PY'
 import ast
 src = open("gui/monstergui.py", encoding="utf-8").read()
 tree = ast.parse(src)
-names = {n.name for n in ast.walk(tree) if isinstance(n, ast.FunctionDef)}
+names = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.ClassDef))}
 for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
              "game_running_py", "run_doctor", "disable_tcc",
              "select_mode", "_refresh_mode_ui", "_rebuild_mode_cards",
-             "_mode_strip", "_restore_ui_from_last_settings",
+             "_mode_strip", "_open_mode_editor", "_copy_mode",
+             "_delete_mode", "_reset_mode", "_extras_card",
+             "ModeEditorDialog", "_restore_ui_from_last_settings",
              "reset_fan", "reset_kbd", "reset_battery",
              "reset_power_limits", "reset_cpu", "reset_display",
              "reset_webcam", "reset_profiles"):

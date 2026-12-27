@@ -68,6 +68,9 @@
 #define CPU_SYS_DIR          "/sys/devices/system/cpu"
 #define AUTO_CONFIG_DIR      "/etc/openmonster"
 #define AUTO_CONFIG_PATH     AUTO_CONFIG_DIR "/autoprofile.conf"
+#define TUXEDO_KBD_DIR       "/sys/devices/platform/tuxedo_keyboard"
+#define TUXEDO_CHARGE_PROFILE TUXEDO_KBD_DIR "/charging_profile/charging_profile"
+#define UNIWILL_PLATFORM_DIR "/sys/devices/platform/INOU0000:00"
 #define KBD_CONFIG_PATH      AUTO_CONFIG_DIR "/kbd.conf"
 
 #define FAN_SAFETY_TEMP      70
@@ -1473,6 +1476,14 @@ typedef struct {
 	char epp[32];
 	int max_freq;
 	int cores;
+	int has_kbd_color, kbd_r, kbd_g, kbd_b;
+	int has_kbd_brightness, kbd_brightness;
+	char charge_profile[24];
+	int has_fn_lock, fn_lock;
+	int has_super_key, super_key;
+	int has_touchpad_toggle, touchpad_toggle;
+	int has_usb_powershare, usb_powershare;
+	int has_ac_auto_boot, ac_auto_boot;
 } auto_profile_t;
 
 typedef struct {
@@ -1570,6 +1581,40 @@ static void auto_profile_key(auto_profile_t *p, const char *key, const char *val
 		if (parse_int_range(val, 0, 100, &v) == 0) p->max_freq = v;
 	} else if (strcmp(key, "cores") == 0) {
 		if (parse_int_range(val, 0, 1024, &v) == 0) p->cores = v;
+	} else if (strcmp(key, "kbd_color") == 0) {
+		int r, g, b;
+		char tail;
+		if (sscanf(val, "%d,%d,%d%c", &r, &g, &b, &tail) == 3 &&
+		    r >= 0 && r <= 255 && g >= 0 && g <= 255 && b >= 0 && b <= 255) {
+			p->kbd_r = r; p->kbd_g = g; p->kbd_b = b;
+			p->has_kbd_color = 1;
+		}
+	} else if (strcmp(key, "kbd_brightness") == 0) {
+		if (parse_int_range(val, 0, 100, &v) == 0) {
+			p->kbd_brightness = v;
+			p->has_kbd_brightness = 1;
+		}
+	} else if (strcmp(key, "charge_profile") == 0) {
+		if (strcmp(val, "high_capacity") == 0 ||
+		    strcmp(val, "balanced") == 0 ||
+		    strcmp(val, "stationary") == 0)
+			auto_copy_str(p->charge_profile, sizeof(p->charge_profile), val);
+	} else if (strcmp(key, "fn_lock") == 0) {
+		if (parse_int_range(val, 0, 1, &v) == 0) { p->fn_lock = v; p->has_fn_lock = 1; }
+	} else if (strcmp(key, "super_key") == 0) {
+		if (parse_int_range(val, 0, 1, &v) == 0) { p->super_key = v; p->has_super_key = 1; }
+	} else if (strcmp(key, "touchpad_toggle") == 0) {
+		if (parse_int_range(val, 0, 1, &v) == 0) {
+			p->touchpad_toggle = v; p->has_touchpad_toggle = 1;
+		}
+	} else if (strcmp(key, "usb_powershare") == 0) {
+		if (parse_int_range(val, 0, 1, &v) == 0) {
+			p->usb_powershare = v; p->has_usb_powershare = 1;
+		}
+	} else if (strcmp(key, "ac_auto_boot") == 0) {
+		if (parse_int_range(val, 0, 1, &v) == 0) {
+			p->ac_auto_boot = v; p->has_ac_auto_boot = 1;
+		}
 	}
 }
 
@@ -2010,6 +2055,20 @@ static void apply_rapl_mode(const char *kind, int watts, int fan_failed,
 		apply_result_add(res, "%s %dW yazilamadi", kind, watts);
 }
 
+static void apply_bool_extra(const char *label, const char *path, int has,
+			    int val, apply_result_t *res)
+{
+	if (!has) return;
+	if (access(path, F_OK) != 0) {
+		apply_result_add(res, "%s bu donanimda desteklenmiyor", label);
+		return;
+	}
+	char v[4];
+	snprintf(v, sizeof(v), "%d", val ? 1 : 0);
+	if (write_sys(path, v) != 0)
+		apply_result_add(res, "%s yazilamadi", label);
+}
+
 static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
 			      int *curve_last, int *fan_touched,
 			      apply_result_t *res)
@@ -2078,6 +2137,42 @@ static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
 		apply_result_add(res, "CPU maksimum frekansi %%%d yazilamadi", p->max_freq);
 	if (p->cores >= 1 && cpu_set_cores(p->cores) != 0)
 		apply_result_add(res, "CPU cekirdek sayisi %d yazilamadi", p->cores);
+
+	if (p->has_kbd_color &&
+	    kbd_write_color(p->kbd_r, p->kbd_g, p->kbd_b) != 0)
+		apply_result_add(res, "klavye rengi yazilamadi");
+	if (p->has_kbd_brightness) {
+		int bri = 0, mx = 0;
+		if (kbd_write_brightness_pct(p->kbd_brightness, &bri, &mx) != 0)
+			apply_result_add(res, "klavye parlakligi %%%d yazilamadi",
+					 p->kbd_brightness);
+	}
+	if (p->charge_profile[0]) {
+		char cur[32] = "";
+		const char *label = "batarya sarj profili";
+		if (access(TUXEDO_CHARGE_PROFILE, F_OK) != 0) {
+			apply_result_add(res, "%s bu donanimda desteklenmiyor", label);
+		} else if (write_sys(TUXEDO_CHARGE_PROFILE, p->charge_profile) != 0) {
+			apply_result_add(res, "%s '%s' yazilamadi", label,
+					 p->charge_profile);
+		} else if (read_sys(TUXEDO_CHARGE_PROFILE, cur, sizeof(cur)) == 0 &&
+			   strcmp(cur, p->charge_profile) != 0) {
+			apply_result_add(res, "%s teyit edilemedi (%s)", label, cur);
+		}
+	}
+	apply_bool_extra("Fn tus kilidi", UNIWILL_PLATFORM_DIR "/fn_lock",
+			 p->has_fn_lock, p->fn_lock, res);
+	apply_bool_extra("Super tusu", UNIWILL_PLATFORM_DIR "/super_key_enable",
+			 p->has_super_key, p->super_key, res);
+	apply_bool_extra("Touchpad kisayolu",
+			 UNIWILL_PLATFORM_DIR "/touchpad_toggle_enable",
+			 p->has_touchpad_toggle, p->touchpad_toggle, res);
+	apply_bool_extra("USB guc paylasimi",
+			 UNIWILL_PLATFORM_DIR "/usb_powershare_high",
+			 p->has_usb_powershare, p->usb_powershare, res);
+	apply_bool_extra("AC otomatik acilis",
+			 UNIWILL_PLATFORM_DIR "/ac_auto_boot",
+			 p->has_ac_auto_boot, p->ac_auto_boot, res);
 	return res->count ? 1 : 0;
 }
 
@@ -2143,6 +2238,21 @@ static void auto_print_profile(const char *label, const auto_profile_t *p)
 	       label, p->name, p->fan_mode[0] ? p->fan_mode : "-", p->fan,
 	       p->curve_len, p->pl1_w, p->pl2_w, p->pl4_w, p->brightness,
 	       p->governor, p->epp, p->max_freq, p->cores);
+	if (p->has_kbd_color || p->has_kbd_brightness || p->charge_profile[0] ||
+	    p->has_fn_lock || p->has_super_key || p->has_touchpad_toggle ||
+	    p->has_usb_powershare || p->has_ac_auto_boot) {
+		printf("      ek: kbd_color=%s%d,%d,%d kbd_brightness=%s%d "
+		       "charge_profile=%s fn_lock=%s%d super_key=%s%d "
+		       "touchpad_toggle=%s%d usb_powershare=%s%d ac_auto_boot=%s%d\n",
+		       p->has_kbd_color ? "" : "-", p->kbd_r, p->kbd_g, p->kbd_b,
+		       p->has_kbd_brightness ? "" : "-", p->kbd_brightness,
+		       p->charge_profile[0] ? p->charge_profile : "-",
+		       p->has_fn_lock ? "" : "-", p->fn_lock,
+		       p->has_super_key ? "" : "-", p->super_key,
+		       p->has_touchpad_toggle ? "" : "-", p->touchpad_toggle,
+		       p->has_usb_powershare ? "" : "-", p->usb_powershare,
+		       p->has_ac_auto_boot ? "" : "-", p->ac_auto_boot);
+	}
 }
 
 static void json_escape_str(FILE *f, const char *s)
@@ -2153,7 +2263,7 @@ static void json_escape_str(FILE *f, const char *s)
 			switch (*p) {
 			case '"':  fputs("\\\"", f); break;
 			case '\\': fputs("\\\\", f); break;
-			case '\n': fputs("\\n", f); break;
+			case '\n': fputs("\n", f); break;
 			case '\r': fputs("\\r", f); break;
 			case '\t': fputs("\\t", f); break;
 			default:
@@ -2420,6 +2530,7 @@ static int cmd_autoprofile(int argc, char **argv)
 	printf("autoprofile: servis aktif (interval=%ds, kaynak=%s, dosya=%s)\n",
 	       interval, source == 1 ? "AC" : "pil", path);
 	fflush(stdout);
+	apply_kbd_config(&kcfg);
 	if (loaded) {
 		auto_apply_and_record(&cfg, current, source, game_on,
 				      &curve_inited, &curve_last, &fan_touched,
@@ -2432,7 +2543,6 @@ static int cmd_autoprofile(int argc, char **argv)
 		write_state_json(&cfg, NULL, source, game_on, &res, 0);
 		auto_lock_release(lockfd);
 	}
-	apply_kbd_config(&kcfg);
 
 	unsigned int ac_tick = 0, curve_tick = 0;
 	time_t metrics_last = 0;
@@ -2893,6 +3003,94 @@ static int cmd_doctor(int argc, char **argv)
 		       tcc_conflict ? "true" : "false");
 	}
 	return fails ? 1 : 0;
+}
+
+static const struct {
+	const char *name;
+	const char *label;
+	const char *path;
+} EXTRA_ITEMS[] = {
+	{ "fn_lock", "Fn tus kilidi", UNIWILL_PLATFORM_DIR "/fn_lock" },
+	{ "super_key", "Super/Windows tusu", UNIWILL_PLATFORM_DIR "/super_key_enable" },
+	{ "touchpad_toggle", "Touchpad kisayolu (Fn)",
+	  UNIWILL_PLATFORM_DIR "/touchpad_toggle_enable" },
+	{ "usb_powershare", "USB guc paylasimi",
+	  UNIWILL_PLATFORM_DIR "/usb_powershare_high" },
+	{ "ac_auto_boot", "AC ile otomatik acilis",
+	  UNIWILL_PLATFORM_DIR "/ac_auto_boot" },
+};
+
+static int cmd_extras(int argc, char **argv)
+{
+	const char *sub = argc >= 2 ? argv[1] : "status";
+	if (strcmp(sub, "status") == 0) {
+		char val[32];
+		for (size_t i = 0; i < sizeof(EXTRA_ITEMS) / sizeof(EXTRA_ITEMS[0]); i++) {
+			if (read_sys(EXTRA_ITEMS[i].path, val, sizeof(val)) == 0)
+				printf("%s=%s\n", EXTRA_ITEMS[i].name, val);
+			else
+				printf("%s=-\n", EXTRA_ITEMS[i].name);
+		}
+		if (read_sys(TUXEDO_CHARGE_PROFILE, val, sizeof(val)) == 0)
+			printf("charge_profile=%s\n", val);
+		else
+			printf("charge_profile=-\n");
+		return 0;
+	}
+	if (strcmp(sub, "set") == 0) {
+		if (argc < 4) {
+			fprintf(stderr, "kullanim: monsterctl extras set <fn_lock|super_key|touchpad_toggle|usb_powershare|ac_auto_boot> <0|1>\n");
+			return 2;
+		}
+		int v;
+		if (parse_int_range(argv[3], 0, 1, &v) != 0) {
+			fprintf(stderr, "deger 0 veya 1 olmali\n");
+			return 2;
+		}
+		for (size_t i = 0; i < sizeof(EXTRA_ITEMS) / sizeof(EXTRA_ITEMS[0]); i++) {
+			if (strcmp(argv[2], EXTRA_ITEMS[i].name) != 0) continue;
+			if (access(EXTRA_ITEMS[i].path, F_OK) != 0) {
+				fprintf(stderr, "%s bu donanimda desteklenmiyor\n",
+					EXTRA_ITEMS[i].label);
+				return 1;
+			}
+			char val[8];
+			snprintf(val, sizeof(val), "%d", v);
+			if (write_sys(EXTRA_ITEMS[i].path, val) != 0) {
+				fprintf(stderr, "%s yazilamadi (root?)\n",
+					EXTRA_ITEMS[i].label);
+				return 1;
+			}
+			printf("%s: %s\n", EXTRA_ITEMS[i].label, v ? "ACIK" : "KAPALI");
+			return 0;
+		}
+		fprintf(stderr, "bilinmeyen ekstra: %s\n", argv[2]);
+		return 2;
+	}
+	if (strcmp(sub, "charge-profile") == 0) {
+		if (argc < 3) {
+			fprintf(stderr, "kullanim: monsterctl extras charge-profile <high_capacity|balanced|stationary>\n");
+			return 2;
+		}
+		const char *p = argv[2];
+		if (strcmp(p, "high_capacity") != 0 && strcmp(p, "balanced") != 0 &&
+		    strcmp(p, "stationary") != 0) {
+			fprintf(stderr, "gecersiz sarj profili: %s\n", p);
+			return 2;
+		}
+		if (access(TUXEDO_CHARGE_PROFILE, F_OK) != 0) {
+			fprintf(stderr, "pil sarj profili bu donanimda desteklenmiyor\n");
+			return 1;
+		}
+		if (write_sys(TUXEDO_CHARGE_PROFILE, p) != 0) {
+			fprintf(stderr, "pil sarj profili yazilamadi (root?)\n");
+			return 1;
+		}
+		printf("Pil sarj profili: %s\n", p);
+		return 0;
+	}
+	fprintf(stderr, "kullanim: monsterctl extras status | set <ad> <0|1> | charge-profile <profil>\n");
+	return 2;
 }
 
 static int cmd_tcc(int argc, char **argv)
@@ -3473,6 +3671,7 @@ static void usage_to(FILE *out)
 		"  monsterctl hotkey kbd-toggle|kbd-on|kbd-off|kbd-color <R G B>|\n"
 		"                    kbd-brightness <0-100>|fan-silent|fan-balanced|fan-performance\n"
 		"  monsterctl tcc status|off|on       (TUXEDO Control Center cakismasi)\n"
+		"  monsterctl extras status | set <ad> <0|1> | charge-profile <profil>\n"
 		"  monsterctl awake <sure>|off|status [--json]  (ekrani acik tut)\n"
 		"  sudo monsterctl fan <0-100> [--fan main|secondary|both]\n"
 		"  sudo monsterctl fan auto | dump\n"
@@ -3524,6 +3723,7 @@ int main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "doctor") == 0)  return cmd_doctor(argc - 1, argv + 1);
 	if (strcmp(argv[1], "tcc") == 0)     return cmd_tcc(argc - 1, argv + 1);
+	if (strcmp(argv[1], "extras") == 0)  return cmd_extras(argc - 1, argv + 1);
 	if (strcmp(argv[1], "awake") == 0)   return cmd_awake(argc - 1, argv + 1);
 	if (strcmp(argv[1], "hotkey") == 0)  return cmd_hotkey(argc - 1, argv + 1);
 	if (strcmp(argv[1], "tui") == 0)     return cmd_tui();

@@ -7,6 +7,7 @@
 
 import os
 import re
+import copy
 import glob
 import json
 import math
@@ -74,6 +75,26 @@ RAPL = "/sys/class/powercap/intel-rapl:0"
 BACKLIGHT_DIR = "/sys/class/backlight"
 KBD_CONFIG_FILE = "/etc/openmonster/kbd.conf"
 MODE_STATE_FILE = "/run/openmonster/state.json"
+EXTRA_SYSFS = (
+    ("fn_lock", "Fn tuş kilidi",
+     "/sys/devices/platform/INOU0000:00/fn_lock",
+     "Fn tuşu ile fonksiyon tuşları arasında geçiş kilidi."),
+    ("super_key", "Süper / Windows tuşu",
+     "/sys/devices/platform/INOU0000:00/super_key_enable",
+     "Süper (Windows) tuşunu açar veya kapatır."),
+    ("touchpad_toggle", "Touchpad kısayolu (Fn)",
+     "/sys/devices/platform/INOU0000:00/touchpad_toggle_enable",
+     "Uniwill sürücüsünün touchpad değiştirme işlevini açar/kapatır; "
+     "dokunmatik yüzeyin kendisini değil, Fn değiştirme işlevini etkiler."),
+    ("usb_powershare", "USB güç paylaşımı",
+     "/sys/devices/platform/INOU0000:00/usb_powershare_high",
+     "Bilgisayar kapalıyken USB bağlantılarına güç vermeyi açar/kapatır."),
+    ("ac_auto_boot", "AC ile otomatik açılış",
+     "/sys/devices/platform/INOU0000:00/ac_auto_boot",
+     "Adaptör takıldığında bilgisayarın otomatik açılmasını açar/kapatır."),
+)
+CHARGE_PROFILE_PATH = ("/sys/devices/platform/tuxedo_keyboard/"
+                       "charging_profile/charging_profile")
 KBD_LED_DIRS = (
     "/sys/class/leds/rgb:kbd_backlight",
     "/sys/class/leds/uniwill:multicolor:kbd_backlight",
@@ -1276,6 +1297,570 @@ class ProfileDialog(QDialog):
             "bind": bind,
             "builtin": False,
         }
+
+
+class ModeEditorDialog(QDialog):
+    """Mod v2 editörü: tüm işlev grupları ve otomatik kurallar."""
+
+    ICON_ITEMS = (
+        ("eco", "Güç Tasarrufu (yaprak)"),
+        ("office", "Ofis (bina)"),
+        ("balance", "Dengeli (terazi)"),
+        ("performance", "Performans (yıldırım)"),
+        ("game", "Oyun (kol)"),
+        ("turbo", "Turbo (roket)"),
+        ("code", "Yazılımcı (kod)"),
+        ("media", "Eğlence (medya)"),
+        ("auto", "Otomatik (döngü)"),
+        ("custom", "Özel"),
+    )
+    EXTRA_ROWS = (
+        ("fn_lock", "Fn tuş kilidi",
+         "Fn tuşu ile fonksiyon tuşları arasında geçiş kilidi."),
+        ("super_key", "Süper / Windows tuşu",
+         "Süper (Windows) tuşunu açar veya kapatır."),
+        ("touchpad_toggle", "Touchpad kısayolu (Fn)",
+         "Uniwill sürücüsünün touchpad değiştirme işlevini açar/kapatır; "
+         "dokunmatik yüzeyin kendisini değil, Fn değiştirme işlevini etkiler."),
+        ("usb_powershare", "USB güç paylaşımı",
+         "Bilgisayar kapalıyken USB bağlantılarına güç vermeyi açar/kapatır."),
+        ("ac_auto_boot", "AC ile otomatik açılış",
+         "Adaptör takıldığında bilgisayarın otomatik açılmasını açar/kapatır."),
+    )
+
+    def __init__(self, parent=None, mode=None, store=None, caps=None,
+                 rules_only=False, start_tab=None):
+        super().__init__(parent)
+        self.store = copy.deepcopy(store) if isinstance(store, dict) else {}
+        self.caps = modelib.normalize_caps(caps)
+        self.original = copy.deepcopy(mode) if isinstance(mode, dict) else {}
+        self.mode_id = str(self.original.get("id") or "")
+        self.rules_only = bool(rules_only)
+        self.used_ids = {m.get("id") for m in self.store.get("modes", [])
+                         if isinstance(m, dict)}
+        if self.mode_id:
+            self.used_ids.discard(self.mode_id)
+        self.setWindowTitle(
+            "Otomatik mod kuralları" if self.rules_only
+            else ("Modu düzenle" if self.mode_id else "Yeni mod"))
+        self.setModal(True)
+        self.setMinimumSize(640, 700)
+
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs, 1)
+        if not self.rules_only:
+            self._build_general_tab()
+            self._build_fan_tab()
+            self._build_power_tab()
+            self._build_cpu_tab()
+            self._build_display_tab()
+            self._build_keyboard_tab()
+            self._build_battery_tab()
+            self._build_extras_tab()
+        self._build_auto_tab()
+        if start_tab is not None and 0 <= int(start_tab) < self.tabs.count():
+            self.tabs.setCurrentIndex(int(start_tab))
+
+        buttons = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok |
+            QDialogButtonBox.StandardButton.Cancel)
+        buttons.button(QDialogButtonBox.StandardButton.Ok).setText("Kaydet")
+        buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("İptal")
+        buttons.accepted.connect(self._accept)
+        buttons.rejected.connect(self.reject)
+        outer.addWidget(buttons)
+        if hasattr(self, "name"):
+            self.name.setFocus()
+
+    # ---- ortak yardımcılar ----
+    def _group_tab(self, title, checked):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(8)
+        chk = QCheckBox(title)
+        chk.setChecked(bool(checked))
+        lay.addWidget(chk)
+        box = QWidget()
+        bl = QVBoxLayout(box)
+        bl.setContentsMargins(0, 4, 0, 0)
+        bl.setSpacing(8)
+        lay.addWidget(box, 1)
+        box.setEnabled(chk.isChecked())
+        chk.toggled.connect(box.setEnabled)
+        return page, chk, box, bl
+
+    def _hint(self, text):
+        l = QLabel(text)
+        l.setObjectName("muted")
+        l.setWordWrap(True)
+        return l
+
+    def _pick_color(self, current, title):
+        c = QColorDialog.getColor(QColor(current), self, title)
+        if c.isValid():
+            return c.name()
+        return None
+
+    def _update_color_btn(self, btn, color, text=None):
+        btn.setIcon(mode_color_icon(color))
+        btn.setText(text or color)
+
+    # ---- sekmeler ----
+    def _build_general_tab(self):
+        page = QWidget()
+        form = QFormLayout(page)
+        form.setContentsMargins(16, 14, 16, 14)
+        self.name = QLineEdit(self.original.get("name", ""))
+        self.name.setPlaceholderText("örn. Gece modu, Ofis, Yazılımcı")
+        self.name.setMaxLength(32)
+        form.addRow("Mod adı", self.name)
+        self.desc = QLineEdit(self.original.get("description", ""))
+        self.desc.setPlaceholderText("Kısa açıklama (kart ipucunda görünür)")
+        self.desc.setMaxLength(160)
+        form.addRow("Açıklama", self.desc)
+        self.icon_combo = QComboBox()
+        for val, label in self.ICON_ITEMS:
+            self.icon_combo.addItem(label, val)
+        idx = self.icon_combo.findData(self.original.get("icon", "custom"))
+        self.icon_combo.setCurrentIndex(max(0, idx))
+        form.addRow("Simge", self.icon_combo)
+        self._color = str(self.original.get("color") or "#4f8cff")
+        if not re.match(r"^#[0-9a-fA-F]{6}$", self._color):
+            self._color = "#4f8cff"
+        self.color_btn = QPushButton()
+        self.color_btn.setObjectName("segS")
+        self.color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._update_color_btn(self.color_btn, self._color)
+        self.color_btn.clicked.connect(self._pick_color_clicked)
+        form.addRow("Renk", self.color_btn)
+        tags = self.original.get("tags") if isinstance(self.original.get("tags"), list) else []
+        self.tags_edit = QLineEdit(", ".join(tags))
+        self.tags_edit.setPlaceholderText("virgülle en fazla 4 etiket")
+        form.addRow("Etiketler", self.tags_edit)
+        self.tabs.addTab(page, "Genel")
+
+    def _pick_color_clicked(self):
+        new = self._pick_color(self._color, "Mod rengi seç")
+        if new:
+            self._color = new
+            self._update_color_btn(self.color_btn, new)
+
+    def _build_fan_tab(self):
+        fan = self.original.get("fan") if isinstance(self.original.get("fan"), dict) else {}
+        page, self.grp_fan, _box, bl = self._group_tab(
+            "Fan ayarlarını bu moda dahil et", bool(fan))
+        form = QFormLayout()
+        self.fan_mode = QComboBox()
+        self.fan_mode.addItem("EC otomatik (EC'nin kendi sıcaklık eğrisi)", "ec_auto")
+        self.fan_mode.addItem("Sıcaklık eğrisi", "curve")
+        self.fan_mode.addItem("Manuel sabit hız", "manual")
+        idx = self.fan_mode.findData(fan.get("mode", "ec_auto"))
+        self.fan_mode.setCurrentIndex(max(0, idx))
+        form.addRow("Fan modu", self.fan_mode)
+        self.fan_spin = QSpinBox()
+        self.fan_spin.setRange(0, 100)
+        self.fan_spin.setSuffix(" %")
+        self.fan_spin.setValue(int(fan.get("pct", 55) or 0))
+        form.addRow("Sabit fan hızı", self.fan_spin)
+        bl.addLayout(form)
+        self.fan_curve = CurveEditor(fan.get("curve") or DEFAULT_CURVE)
+        bl.addWidget(self.fan_curve, 1)
+        bl.addWidget(self._hint("Eğri, en sıcak CPU/GPU sensörüne göre uygulanır; "
+                                "70 °C üstünde güvenlik için en az %40 fan zorunludur."))
+        self.fan_mode.currentIndexChanged.connect(self._sync_fan_mode)
+        self._sync_fan_mode()
+        self.tabs.addTab(page, "Fan")
+
+    def _sync_fan_mode(self):
+        md = self.fan_mode.currentData()
+        self.fan_spin.setEnabled(md == "manual")
+        self.fan_curve.setEnabled(md == "curve")
+
+    def _build_power_tab(self):
+        power = self.original.get("power") if isinstance(self.original.get("power"), dict) else None
+        page, self.grp_power, _box, bl = self._group_tab(
+            "Güç limitlerini (PL1/PL2/PL4) bu moda dahil et", power is not None)
+        self.power_checks = {}
+        self.power_spins = {}
+        form = QFormLayout()
+        max1 = self.caps["max_pl_w"]
+        max4 = self.caps["max_pl4_w"]
+        defaults = {"pl1_w": min(27, max1), "pl2_w": min(35, max1), "pl4_w": 215 if max4 >= 215 else max4}
+        for key, label, hi, default_checked in (
+            ("pl1_w", "PL1 (sürekli)", max1, True),
+            ("pl2_w", "PL2 (kısa süreli)", max1, True),
+            ("pl4_w", "PL4 (tepe)", max4, False),
+        ):
+            row = QWidget()
+            rl = QHBoxLayout(row)
+            rl.setContentsMargins(0, 0, 0, 0)
+            chk = QCheckBox("Uygula")
+            spin = QSpinBox()
+            spin.setRange(5, hi)
+            spin.setSuffix(" W")
+            if power is not None and power.get(key) is not None:
+                chk.setChecked(True)
+                spin.setValue(int(max(5, min(hi, int(power[key])))))
+            else:
+                chk.setChecked(power is None and default_checked)
+                spin.setValue(int(max(5, min(hi, defaults[key]))))
+            chk.toggled.connect(spin.setEnabled)
+            spin.setEnabled(chk.isChecked())
+            rl.addWidget(chk)
+            rl.addWidget(spin)
+            rl.addStretch()
+            form.addRow(label, row)
+            self.power_checks[key] = chk
+            self.power_spins[key] = spin
+        bl.addLayout(form)
+        bl.addWidget(self._hint(
+            f"Kapalı bırakılan alanlara dokunulmaz. Bu makinede güvenli üst sınırlar: "
+            f"PL1/PL2 {max1} W, PL4 {max4} W."))
+        self.tabs.addTab(page, "Güç")
+
+    def _build_cpu_tab(self):
+        cpu = self.original.get("cpu") if isinstance(self.original.get("cpu"), dict) else None
+        page, self.grp_cpu, _box, bl = self._group_tab(
+            "CPU performans ayarlarını bu moda dahil et", cpu is not None)
+        cpu = cpu or {}
+        form = QFormLayout()
+        self.cpu_gov = QComboBox()
+        self.cpu_gov.addItem("Değiştirme", None)
+        for val in ("powersave", "performance"):
+            self.cpu_gov.addItem(val, val)
+        idx = self.cpu_gov.findData(cpu.get("governor"))
+        self.cpu_gov.setCurrentIndex(max(0, idx))
+        form.addRow("Governor", self.cpu_gov)
+        self.cpu_epp = QComboBox()
+        self.cpu_epp.addItem("Değiştirme", None)
+        for val in ("default", "performance", "balance_performance",
+                    "balance_power", "power"):
+            self.cpu_epp.addItem(val, val)
+        idx = self.cpu_epp.findData(cpu.get("epp"))
+        self.cpu_epp.setCurrentIndex(max(0, idx))
+        form.addRow("EPP", self.cpu_epp)
+        maxf = cpu.get("max_freq_pct")
+        self.cpu_max_chk = QCheckBox("Maksimum frekansı sınırla")
+        self.cpu_max_chk.setChecked(maxf is not None)
+        self.cpu_max_spin = QSpinBox()
+        self.cpu_max_spin.setRange(20, 100)
+        self.cpu_max_spin.setSuffix(" %")
+        self.cpu_max_spin.setValue(int(maxf) if maxf is not None else 100)
+        self.cpu_max_chk.toggled.connect(self.cpu_max_spin.setEnabled)
+        self.cpu_max_spin.setEnabled(self.cpu_max_chk.isChecked())
+        row = QWidget()
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        rl.addWidget(self.cpu_max_chk)
+        rl.addWidget(self.cpu_max_spin)
+        rl.addStretch()
+        form.addRow("Maks. frekans", row)
+        cores = cpu.get("online_cpus")
+        self.cpu_cores_chk = QCheckBox("Çevrimiçi CPU sayısını sınırla")
+        self.cpu_cores_chk.setChecked(cores is not None)
+        self.cpu_cores_spin = QSpinBox()
+        self.cpu_cores_spin.setRange(1, self.caps["logical_cpus"])
+        self.cpu_cores_spin.setValue(int(max(1, min(self.caps["logical_cpus"],
+                                                    int(cores or self.caps["logical_cpus"])))))
+        self.cpu_cores_chk.toggled.connect(self.cpu_cores_spin.setEnabled)
+        self.cpu_cores_spin.setEnabled(self.cpu_cores_chk.isChecked())
+        row2 = QWidget()
+        rl2 = QHBoxLayout(row2)
+        rl2.setContentsMargins(0, 0, 0, 0)
+        rl2.addWidget(self.cpu_cores_chk)
+        rl2.addWidget(self.cpu_cores_spin)
+        rl2.addStretch()
+        form.addRow("Çekirdek", row2)
+        bl.addLayout(form)
+        bl.addWidget(self._hint("Çekirdek sayısı mantıksal CPU sayısıdır "
+                                f"(bu makinede {self.caps['logical_cpus']}); "
+                                "dahili modlarda önerilmez."))
+        self.tabs.addTab(page, "CPU")
+
+    def _build_display_tab(self):
+        display = self.original.get("display") if isinstance(self.original.get("display"), dict) else None
+        page, self.grp_display, _box, bl = self._group_tab(
+            "Ekran parlaklığını bu moda dahil et", display is not None)
+        form = QFormLayout()
+        self.display_spin = QSpinBox()
+        self.display_spin.setRange(1, 100)
+        self.display_spin.setSuffix(" %")
+        value = display.get("brightness_pct") if display else 100
+        self.display_spin.setValue(int(value or 100))
+        form.addRow("Parlaklık", self.display_spin)
+        bl.addLayout(form)
+        self.tabs.addTab(page, "Ekran")
+
+    def _build_keyboard_tab(self):
+        kb = self.original.get("keyboard") if isinstance(self.original.get("keyboard"), dict) else None
+        page, self.grp_keyboard, _box, bl = self._group_tab(
+            "Klavye ışığı ayarlarını bu moda dahil et", kb is not None)
+        kb = kb or {}
+        self.kbd_animation = kb.get("animation")
+        self.kbd_color = list(kb.get("color") or [255, 255, 255])
+        if len(self.kbd_color) != 3:
+            self.kbd_color = [255, 255, 255]
+        row = QWidget()
+        rl = QHBoxLayout(row)
+        rl.setContentsMargins(0, 0, 0, 0)
+        self.kbd_color_chk = QCheckBox("Renk uygula")
+        self.kbd_color_chk.setChecked(("color" in kb) if kb else True)
+        self.kbd_color_btn = QPushButton()
+        self.kbd_color_btn.setObjectName("segS")
+        self.kbd_color_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self._update_kbd_color_btn()
+        self.kbd_color_btn.clicked.connect(self._pick_kbd_color)
+        self.kbd_color_chk.toggled.connect(self.kbd_color_btn.setEnabled)
+        self.kbd_color_btn.setEnabled(self.kbd_color_chk.isChecked())
+        rl.addWidget(self.kbd_color_chk)
+        rl.addWidget(self.kbd_color_btn)
+        rl.addStretch()
+        bl.addWidget(row)
+        row2 = QWidget()
+        rl2 = QHBoxLayout(row2)
+        rl2.setContentsMargins(0, 0, 0, 0)
+        self.kbd_brightness_chk = QCheckBox("Parlaklık uygula")
+        self.kbd_brightness_chk.setChecked(
+            ("brightness_pct" in kb) if kb else True)
+        self.kbd_brightness_spin = QSpinBox()
+        self.kbd_brightness_spin.setRange(0, 100)
+        self.kbd_brightness_spin.setSuffix(" %")
+        self.kbd_brightness_spin.setValue(int(kb.get("brightness_pct", 100)))
+        self.kbd_brightness_chk.toggled.connect(self.kbd_brightness_spin.setEnabled)
+        self.kbd_brightness_spin.setEnabled(self.kbd_brightness_chk.isChecked())
+        rl2.addWidget(self.kbd_brightness_chk)
+        rl2.addWidget(self.kbd_brightness_spin)
+        rl2.addStretch()
+        bl.addWidget(row2)
+        bl.addWidget(self._hint(
+            "Renk ve parlaklık iki klavye LED arayüzüne de (rgb + uniwill) "
+            "senkron yazılır. Animasyonlar Klavye kartından yönetilir."))
+        self.tabs.addTab(page, "Klavye")
+
+    def _update_kbd_color_btn(self):
+        r, g, b = self.kbd_color
+        color = f"#{int(r):02x}{int(g):02x}{int(b):02x}"
+        self.kbd_color_btn.setIcon(mode_color_icon(color))
+        self.kbd_color_btn.setText(color.upper())
+
+    def _pick_kbd_color(self):
+        c = QColorDialog.getColor(QColor(*self.kbd_color), self, "Klavye rengi seç")
+        if c.isValid():
+            self.kbd_color = [c.red(), c.green(), c.blue()]
+            self._update_kbd_color_btn()
+
+    def _build_battery_tab(self):
+        bat = self.original.get("battery") if isinstance(self.original.get("battery"), dict) else None
+        page, self.grp_battery, _box, bl = self._group_tab(
+            "Pil şarj profilini bu moda dahil et", bool(bat and bat.get("charge_profile")))
+        bat = bat or {}
+        form = QFormLayout()
+        self.charge_profile = QComboBox()
+        self.charge_profile.addItem("Yüksek Kapasiteli (Hızlı Şarj)", "high_capacity")
+        self.charge_profile.addItem("Dengeli Şarj", "balanced")
+        self.charge_profile.addItem("Sabit Mod (Yavaş Şarj)", "stationary")
+        idx = self.charge_profile.findData(bat.get("charge_profile", "balanced"))
+        self.charge_profile.setCurrentIndex(max(0, idx))
+        form.addRow("Şarj profili", self.charge_profile)
+        bl.addLayout(form)
+        bl.addWidget(self._hint(
+            "Pil şarj profili tuxedo_keyboard sürücüsü üzerinden uygulanır. "
+            "Batarya şarj limiti (%) Kontroller sayfasındaki Batarya kartında kalır."))
+        self.tabs.addTab(page, "Batarya")
+
+    def _build_extras_tab(self):
+        ex = self.original.get("extras") if isinstance(self.original.get("extras"), dict) else None
+        page, self.grp_extras, _box, bl = self._group_tab(
+            "Sistem ekstralarını bu moda dahil et", ex is not None)
+        ex = ex or {}
+        form = QFormLayout()
+        self.extra_combos = {}
+        for key, label, tip in self.EXTRA_ROWS:
+            combo = QComboBox()
+            combo.addItem("Dokunma", None)
+            combo.addItem("Açık", 1)
+            combo.addItem("Kapalı", 0)
+            idx = combo.findData(ex.get(key))
+            combo.setCurrentIndex(max(0, idx))
+            combo.setToolTip(tip)
+            form.addRow(label, combo)
+            self.extra_combos[key] = combo
+        bl.addLayout(form)
+        bl.addWidget(self._hint(
+            "Dokunma seçilen ekstralara mod uygulanırken müdahale edilmez. "
+            "Touchpad kısayolu ayarı dokunmatik yüzeyi değil, Uniwill sürücüsünün "
+            "Fn touchpad değiştirme işlevini etkiler."))
+        self.tabs.addTab(page, "Ekstralar")
+
+    def _build_auto_tab(self):
+        page = QWidget()
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 14, 16, 14)
+        lay.setSpacing(10)
+        lay.addWidget(self._hint(
+            "“Otomatik” mod seçiliyken AC, pil ve oyun durumuna göre hangi modun "
+            "uygulanacağını belirleyin. Oyun kuralı diğerlerinden önce gelir."))
+        auto = self.store.get("auto") if isinstance(self.store.get("auto"), dict) else {}
+        rules = {r.get("when"): r for r in (auto.get("rules") or [])
+                 if isinstance(r, dict)}
+        modes = [m for m in self.store.get("modes", []) if isinstance(m, dict)]
+        self.auto_combos = {}
+        form = QFormLayout()
+        for when, label in (("game", "Oyun çalışırken"),
+                            ("ac", "AC takılıyken"),
+                            ("bat", "Pilde")):
+            combo = QComboBox()
+            combo.addItem("— (kullanma)", "")
+            for m in modes:
+                combo.addItem(m.get("name", m.get("id", "Mod")), m.get("id", ""))
+            rule = rules.get(when) or {}
+            idx = combo.findData(rule.get("mode", ""))
+            combo.setCurrentIndex(max(0, idx))
+            form.addRow(label, combo)
+            self.auto_combos[when] = combo
+        lay.addLayout(form)
+        self.auto_on_battery = QCheckBox(
+            "Oyun modunu pilde de uygula (varsayılan: yalnız AC)")
+        self.auto_on_battery.setChecked(bool((rules.get("game") or {}).get("on_battery", False)))
+        lay.addWidget(self.auto_on_battery)
+        lay.addWidget(self._hint(
+            "Oyun algılama gamescope/wine/proton süreçlerine bakar; kısa süreli "
+            "açılışlarda modun zıplamaması için 10 saniyelik bekleme uygulanır."))
+        lay.addStretch()
+        self.tabs.addTab(page, "Otomatik")
+
+    # ---- doğrulama ve sonuç ----
+    def _accept(self):
+        if not self.rules_only:
+            name = self.name.text().strip()
+            if not name:
+                QMessageBox.warning(self, "Mod", "Mod adı boş olamaz.")
+                return
+            others = [m for m in self.store.get("modes", [])
+                      if isinstance(m, dict) and m.get("id") != self.mode_id]
+            if any(str(m.get("name", "")).casefold() == name.casefold()
+                   for m in others):
+                QMessageBox.warning(self, "Mod",
+                                    f"'{name}' adlı bir mod zaten var.")
+                return
+            if self.grp_fan.isChecked() and self.fan_mode.currentData() == "curve":
+                if len(self.fan_curve.points()) < 2:
+                    QMessageBox.warning(self, "Mod", "Fan eğrisi en az 2 nokta içermeli.")
+                    return
+            if self.grp_power.isChecked():
+                if not any(c.isChecked() for c in self.power_checks.values()):
+                    QMessageBox.warning(self, "Mod",
+                                        "Güç grubu açıkken en az bir limit seçin.")
+                    return
+            if self.grp_keyboard.isChecked():
+                if (not self.kbd_color_chk.isChecked()
+                        and not self.kbd_brightness_chk.isChecked()):
+                    QMessageBox.warning(self, "Mod",
+                                        "Klavye grubu açıkken renk veya parlaklık seçin.")
+                    return
+            if self.grp_extras.isChecked():
+                if all(c.currentData() is None for c in self.extra_combos.values()):
+                    QMessageBox.warning(self, "Mod",
+                                        "Ekstralar grubu açıkken en az bir ayar seçin.")
+                    return
+        self.accept()
+
+    def auto_data(self):
+        rules = []
+        for when in ("game", "ac", "bat"):
+            mid = self.auto_combos[when].currentData() or ""
+            if not mid:
+                continue
+            item = {"when": when, "mode": mid}
+            if when == "game":
+                item["on_battery"] = bool(self.auto_on_battery.isChecked())
+            rules.append(item)
+        return rules
+
+    def mode_data(self):
+        mode = copy.deepcopy(self.original) if self.original else {}
+        mode["name"] = self.name.text().strip()
+        mode["description"] = self.desc.text().strip()
+        mode["icon"] = self.icon_combo.currentData() or "custom"
+        mode["color"] = self._color
+        tags = []
+        for t in re.split(r"[,;]", self.tags_edit.text()):
+            t = t.strip()
+            if t and t not in tags:
+                tags.append(t)
+            if len(tags) >= 4:
+                break
+        mode["tags"] = tags
+        mode.setdefault("builtin", self.mode_id.startswith("builtin:"))
+        mode.setdefault("customized", bool(self.original.get("customized", False)))
+        if self.grp_fan.isChecked():
+            fm = self.fan_mode.currentData()
+            if fm == "curve":
+                mode["fan"] = {"mode": "curve", "curve": self.fan_curve.points()}
+            elif fm == "manual":
+                mode["fan"] = {"mode": "manual", "pct": self.fan_spin.value()}
+            else:
+                mode["fan"] = {"mode": "ec_auto"}
+        else:
+            mode["fan"] = None
+        if self.grp_power.isChecked():
+            p = {}
+            for key, chk in self.power_checks.items():
+                p[key] = self.power_spins[key].value() if chk.isChecked() else None
+            mode["power"] = p if any(v is not None for v in p.values()) else None
+        else:
+            mode["power"] = None
+        if self.grp_cpu.isChecked():
+            cpu = {
+                "governor": self.cpu_gov.currentData(),
+                "epp": self.cpu_epp.currentData(),
+                "max_freq_pct": (self.cpu_max_spin.value()
+                                 if self.cpu_max_chk.isChecked() else None),
+                "online_cpus": (self.cpu_cores_spin.value()
+                                if self.cpu_cores_chk.isChecked() else None),
+            }
+            mode["cpu"] = cpu if any(v is not None for v in cpu.values()) else None
+        else:
+            mode["cpu"] = None
+        if self.grp_display.isChecked():
+            mode["display"] = {"brightness_pct": self.display_spin.value()}
+        else:
+            mode["display"] = None
+        if self.grp_keyboard.isChecked():
+            kb = {}
+            if self.kbd_color_chk.isChecked():
+                kb["color"] = list(self.kbd_color)
+            if self.kbd_brightness_chk.isChecked():
+                kb["brightness_pct"] = self.kbd_brightness_spin.value()
+            if self.kbd_animation:
+                kb["animation"] = self.kbd_animation
+            mode["keyboard"] = kb or None
+        else:
+            mode["keyboard"] = None
+        if self.grp_battery.isChecked():
+            bat = {"charge_profile": self.charge_profile.currentData() or "balanced"}
+            if isinstance(self.original.get("battery"), dict) and \
+                    self.original["battery"].get("limit_pct") is not None:
+                bat["limit_pct"] = self.original["battery"]["limit_pct"]
+            mode["battery"] = bat
+        else:
+            mode["battery"] = None
+        if self.grp_extras.isChecked():
+            ex = {}
+            for key, combo in self.extra_combos.items():
+                val = combo.currentData()
+                if val is not None:
+                    ex[key] = val
+            mode["extras"] = ex or None
+        else:
+            mode["extras"] = None
+        if not mode.get("id"):
+            mode = modelib.normalize_mode(mode, self.caps, self.used_ids)
+        else:
+            mode = modelib.normalize_mode(mode, self.caps, self.used_ids)
+        return mode
 
 
 QSS = f"""
@@ -2809,8 +3394,22 @@ class Main(QMainWindow):
             b.setIconSize(QSize(14, 14))
             b.clicked.connect(
                 lambda _=False, mode_id=mid: self.select_mode(mode_id))
+            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+            b.customContextMenuRequested.connect(
+                lambda pos, mode_id=mid, btn=b:
+                self._mode_card_menu(mode_id, btn.mapToGlobal(pos)))
             lay.addWidget(b)
             self.mode_cards[mid] = (b, mode)
+        add_btn = QPushButton("+ Yeni mod\nTüm ayarları tek modda topla")
+        add_btn.setObjectName("modeCard")
+        add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        add_btn.setFixedSize(224, 86)
+        add_btn.setIcon(mode_color_icon("#64748b"))
+        add_btn.setIconSize(QSize(14, 14))
+        add_btn.setToolTip("Yeni bir mod oluştur ve ana sayfaya ekle")
+        add_btn.clicked.connect(lambda _=False: self._open_mode_editor(None))
+        lay.addWidget(add_btn)
+        self.mode_add_btn = add_btn
         lay.addStretch(1)
         self._refresh_mode_ui()
 
@@ -2921,6 +3520,212 @@ class Main(QMainWindow):
             self.helper.start_job()
         self.log(f"Mod seçildi: {self._mode_name(mode_id) or mode_id}")
         self.toast(f"Mod: {self._mode_name(mode_id) or mode_id}")
+
+    def _persist_modes_store(self, apply_active=False, toast_text=None):
+        caps = mode_caps_now()
+        self.mode_caps = caps
+        self.mode_store = modelib.normalize_store(self.mode_store, caps)
+        if not modelib.save_store(PROFILES_FILE, self.mode_store):
+            self.toast("Mod dosyası yazılamadı", ok=False)
+        self.profiles = modelib.legacy_profiles(self.mode_store, caps)
+        active = self.mode_store.get("active", modelib.AUTO_ID)
+        self.settings["manual_mode"] = (active != modelib.AUTO_ID)
+        self.settings["auto_profiles"] = (active == modelib.AUTO_ID)
+        if apply_active and active != modelib.AUTO_ID:
+            mode = self._mode_by_id(active)
+            if mode:
+                self.last_settings = modelib.last_from_mode(mode, caps)
+                self.last_settings["name"] = mode.get("name") or "Son ayarlar"
+                self.settings["last_settings"] = dict(self.last_settings)
+                self._restore_ui_from_last_settings()
+        save_settings(self.settings)
+        self._rebuild_mode_cards()
+        self._rebuild_profile_buttons()
+        if hasattr(self, "tray_menu"):
+            self._rebuild_tray_menu()
+        if apply_active:
+            self._mode_apply_pending = True
+        self.sync_autoprofile()
+        if (apply_active and not self.helper.active
+                and os.environ.get("MONSTER_GUI_NO_ROOT") != "1"
+                and self.helper.state() == QProcess.ProcessState.NotRunning):
+            self.helper.start_job()
+        if toast_text:
+            self.toast(toast_text, ok=True)
+
+    def _open_mode_editor(self, mode_id=None, rules_only=False, start_tab=None):
+        caps = mode_caps_now()
+        mode = None
+        if not rules_only and mode_id is not None:
+            mode = self._mode_by_id(mode_id)
+            if mode is None:
+                return
+            mode = copy.deepcopy(mode)
+        dlg = ModeEditorDialog(self, mode, self.mode_store, caps,
+                               rules_only=rules_only, start_tab=start_tab)
+        if dlg.exec() != QDialog.DialogCode.Accepted:
+            return
+        rules = dlg.auto_data()
+        active = self.mode_store.get("active", modelib.AUTO_ID)
+        if rules_only:
+            self.mode_store.setdefault("auto", {})["rules"] = rules
+            self._persist_modes_store(
+                apply_active=(active == modelib.AUTO_ID),
+                toast_text="Otomatik kurallar kaydedildi")
+            return
+        new_mode = dlg.mode_data()
+        modes = self.mode_store.setdefault("modes", [])
+        idx = next((i for i, m in enumerate(modes)
+                    if m.get("id") == new_mode.get("id")), None)
+        existing = modes[idx] if idx is not None else None
+        if existing is None:
+            new_mode["builtin"] = False
+            new_mode["customized"] = False
+            modes.append(new_mode)
+        else:
+            if existing.get("builtin"):
+                new_mode["builtin"] = True
+                new_mode["customized"] = True
+            else:
+                new_mode["builtin"] = False
+                new_mode["customized"] = bool(existing.get("customized", False))
+            modes[idx] = new_mode
+        self.mode_store.setdefault("auto", {})["rules"] = rules
+        affects = (active == modelib.AUTO_ID or active == new_mode.get("id"))
+        self._persist_modes_store(
+            apply_active=affects,
+            toast_text=f"Mod kaydedildi: {new_mode.get('name', 'Mod')}")
+
+    def _open_auto_rules_editor(self):
+        self._open_mode_editor(rules_only=True)
+
+    def _copy_mode(self, mode_id):
+        mode = self._mode_by_id(mode_id)
+        if mode is None or mode_id == modelib.AUTO_ID:
+            return
+        modes = self.mode_store.get("modes", [])
+        other_names = {str(m.get("name", "")).casefold() for m in modes}
+        base = str(mode.get("name", "Mod"))[:22].strip()
+        name = f"{base} (kopya)"
+        n = 2
+        while name.casefold() in other_names:
+            suffix = f" (kopya {n})"
+            name = base[:32 - len(suffix)] + suffix
+            n += 1
+        clone = copy.deepcopy(mode)
+        clone.pop("id", None)
+        clone["name"] = name
+        clone["builtin"] = False
+        clone["customized"] = False
+        used = {m.get("id") for m in modes}
+        caps = mode_caps_now()
+        normalized = modelib.normalize_mode(clone, caps, used)
+        norm = copy.deepcopy(normalized)
+        norms = []
+        inserted = False
+        for m in modes:
+            norms.append(m)
+            if m.get("id") == mode_id:
+                norms.append(norm)
+                inserted = True
+        if not inserted:
+            norms.append(norm)
+        self.mode_store["modes"] = norms
+        self._persist_modes_store(
+            apply_active=(self.mode_store.get("active") == modelib.AUTO_ID
+                          and any(r.get("mode") == mode_id for r in
+                                  (self.mode_store.get("auto") or {}).get("rules", []))),
+            toast_text=f"Mod kopyalandı: {name}")
+
+    def _delete_mode(self, mode_id):
+        mode = self._mode_by_id(mode_id)
+        if mode is None or mode_id == modelib.AUTO_ID:
+            return
+        if mode.get("builtin") or str(mode_id).startswith("builtin:"):
+            self.toast("Yerleşik mod silinemez; sıfırlayabilirsiniz", ok=False)
+            return
+        if self.mode_store.get("active") == mode_id:
+            self.toast("Etkin mod silinemez; önce başka bir mod seçin", ok=False)
+            return
+        ans = QMessageBox.question(
+            self, "Modu sil",
+            f"'{mode.get('name', mode_id)}' modu silinsin mi?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.mode_store["modes"] = [
+            m for m in self.mode_store.get("modes", [])
+            if m.get("id") != mode_id]
+        defaults = {"game": "builtin:gaming", "ac": "builtin:balanced",
+                    "bat": "builtin:eco"}
+        valid = {m.get("id") for m in self.mode_store.get("modes", [])}
+        rules = []
+        for r in (self.mode_store.get("auto") or {}).get("rules", []):
+            if r.get("mode") == mode_id:
+                repl = defaults.get(r.get("when"))
+                if repl not in valid:
+                    continue
+                r = dict(r)
+                r["mode"] = repl
+            rules.append(r)
+        self.mode_store.setdefault("auto", {})["rules"] = rules
+        self._persist_modes_store(
+            apply_active=(self.mode_store.get("active") == modelib.AUTO_ID),
+            toast_text=f"Mod silindi: {mode.get('name', mode_id)}")
+
+    def _reset_mode(self, mode_id):
+        mode = self._mode_by_id(mode_id)
+        if mode is None or not (mode.get("builtin") or str(mode_id).startswith("builtin:")):
+            return
+        default = next((copy.deepcopy(m) for m in modelib.BUILTIN_MODES
+                        if m.get("id") == mode_id), None)
+        if default is None:
+            return
+        caps = mode_caps_now()
+        default = modelib.normalize_mode(default, caps, set())
+        default["builtin"] = True
+        default["customized"] = False
+        modes = self.mode_store.get("modes", [])
+        for i, m in enumerate(modes):
+            if m.get("id") == mode_id:
+                modes[i] = default
+                break
+        active = self.mode_store.get("active", modelib.AUTO_ID)
+        self._persist_modes_store(
+            apply_active=(active == mode_id or active == modelib.AUTO_ID),
+            toast_text=f"Mod varsayılana döndü: {default.get('name', mode_id)}")
+
+    def _mode_card_menu(self, mode_id, global_pos):
+        menu = QMenu(self)
+        if mode_id == modelib.AUTO_ID:
+            edit = menu.addAction("Otomatik kuralları düzenle")
+            select = menu.addAction("Otomatik modu seç")
+            anchor = menu.exec(global_pos)
+            if anchor is edit:
+                self._open_auto_rules_editor()
+            elif anchor is select:
+                self.select_mode(modelib.AUTO_ID)
+            return
+        edit = menu.addAction("Düzenle")
+        copy_act = menu.addAction("Kopyala")
+        menu.addSeparator()
+        reset = None
+        delete = None
+        mode = self._mode_by_id(mode_id)
+        if mode and mode.get("builtin"):
+            reset = menu.addAction("Varsayılana sıfırla")
+        else:
+            delete = menu.addAction("Sil")
+        act = menu.exec(global_pos)
+        if act is edit:
+            self._open_mode_editor(mode_id)
+        elif act is copy_act:
+            self._copy_mode(mode_id)
+        elif reset is not None and act is reset:
+            self._reset_mode(mode_id)
+        elif delete is not None and act is delete:
+            self._delete_mode(mode_id)
 
     # ---------- Izleme ----------
     def _page_monitor(self):
@@ -3934,6 +4739,94 @@ class Main(QMainWindow):
             pix.scaled(w, h, Qt.AspectRatioMode.KeepAspectRatio,
                        Qt.TransformationMode.SmoothTransformation))
 
+    def _extras_card(self):
+        card = Card()
+        l = QVBoxLayout(card)
+        l.setContentsMargins(18, 16, 18, 16)
+        l.setSpacing(8)
+        head = QHBoxLayout()
+        head.addWidget(make_title("SİSTEM EKSTRALARI"))
+        head.addStretch()
+        ref = QPushButton("Yenile")
+        ref.setObjectName("segS")
+        ref.setCursor(Qt.CursorShape.PointingHandCursor)
+        ref.clicked.connect(self._extras_refresh)
+        head.addWidget(ref)
+        l.addLayout(head)
+        l.addWidget(self._hint(
+            "Uniwill sürücüsü ve tuxedo_keyboard üzerinden sistem ekstraları. "
+            "Bu ayarları kalıcı bir moda dahil etmek için mod editörünün "
+            "Ekstralar sekmesini kullanabilirsiniz."))
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(18)
+        grid.setVerticalSpacing(6)
+        self.extra_checks = {}
+        for i, (key, label, path, tip) in enumerate(EXTRA_SYSFS):
+            chk = QCheckBox(label)
+            chk.setToolTip(tip)
+            grid.addWidget(chk, i // 2, i % 2)
+            self.extra_checks[key] = (chk, path)
+        l.addLayout(grid)
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(QLabel("Pil şarj profili"))
+        self.charge_combo = QComboBox()
+        self.charge_combo.addItem("Yüksek Kapasiteli (Hızlı Şarj)", "high_capacity")
+        self.charge_combo.addItem("Dengeli Şarj", "balanced")
+        self.charge_combo.addItem("Sabit Mod (Yavaş Şarj)", "stationary")
+        self.charge_combo.setToolTip(
+            "tuxedo_keyboard sürücüsünün pil şarj profili; batarya şarj "
+            "limiti (%) Kontroller sayfasındaki Batarya kartında kalır.")
+        row.addWidget(self.charge_combo)
+        row.addStretch()
+        apply_btn = QPushButton("Ekstraları uygula")
+        apply_btn.setObjectName("primary")
+        apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        apply_btn.clicked.connect(self._extras_apply)
+        row.addWidget(apply_btn)
+        l.addLayout(row)
+        l.addWidget(self._hint(
+            "Touchpad kısayolu ayarı dokunmatik yüzeyin kendisini değil, "
+            "Uniwill sürücüsünün Fn ile touchpad değiştirme işlevini etkiler."))
+        self._extras_refresh()
+        return card
+
+    def _extras_refresh(self):
+        for key, (chk, path) in getattr(self, "extra_checks", {}).items():
+            val = rread(path)
+            exists = os.path.exists(path)
+            chk.setEnabled(exists)
+            if val is not None:
+                chk.setChecked(val.strip() == "1")
+            if not exists:
+                chk.setToolTip(chk.toolTip().split(" (bu donanimda")[0]
+                               + " (bu donanimda yok)")
+        if hasattr(self, "charge_combo"):
+            val = rread(CHARGE_PROFILE_PATH)
+            exists = os.path.exists(CHARGE_PROFILE_PATH)
+            self.charge_combo.setEnabled(exists)
+            if val is not None:
+                idx = self.charge_combo.findData(val.strip())
+                if idx >= 0:
+                    self.charge_combo.setCurrentIndex(idx)
+            self.charge_combo.setToolTip(
+                "tuxedo_keyboard sürücüsünün pil şarj profili"
+                + ("" if exists else " (bu donanimda yok)"))
+
+    def _extras_apply(self):
+        if not getattr(self, "extra_checks", None):
+            return
+        for key, (chk, _path) in self.extra_checks.items():
+            if not chk.isEnabled():
+                continue
+            self.run_root(["extras", "set", key, "1" if chk.isChecked() else "0"])
+        if hasattr(self, "charge_combo") and self.charge_combo.isEnabled():
+            self.run_root(["extras", "charge-profile",
+                           self.charge_combo.currentData()])
+        self.log("Sistem ekstraları uygulanıyor…")
+        self.toast("Sistem ekstraları uygulandı")
+        QTimer.singleShot(900, self._extras_refresh)
+
     def _page_system(self):
         page = QWidget()
         page.setObjectName("pageBody")
@@ -3986,6 +4879,7 @@ class Main(QMainWindow):
         l.addLayout(top)
 
         l.addWidget(self._webcam_card())
+        l.addWidget(self._extras_card())
 
         aw = Card()
         al = QVBoxLayout(aw)
@@ -5167,58 +6061,25 @@ class Main(QMainWindow):
         prof = self._selected_profile()
         if not prof:
             return
+        mid = prof.get("id")
         menu = QMenu(self)
         edit = menu.addAction("Düzenle")
         delete = None if prof.get("builtin") else menu.addAction("Sil")
         menu.addSeparator()
-        reset = menu.addAction("Varsayılan profillere dön")
+        reset = menu.addAction("Tüm modları varsayılana döndür")
         anchor = self.profile_combo.mapToGlobal(self.profile_combo.rect().bottomLeft())
         act = menu.exec(anchor)
         if act is None:
             return
-        if act is edit:
-            dlg = ProfileDialog(self, prof)
-            if dlg.exec() == QDialog.DialogCode.Accepted:
-                new = dlg.values()
-                new["builtin"] = bool(prof.get("builtin"))
-                new["id"] = prof.get("id")
-                new["description"] = prof.get("description", "")
-                new["icon"] = prof.get("icon", "custom")
-                new["color"] = prof.get("color", "#4f8cff")
-                for i, p in enumerate(self.profiles):
-                    if p is prof or p["name"] == prof["name"]:
-                        self.profiles[i] = new
-                        break
-                self._save_profiles()
-                self._rebuild_profile_buttons()
-                self.toast(f"Profil güncellendi: {new['name']}")
-        elif delete is not None and act is delete:
-            if QMessageBox.question(
-                    self, "Profili sil",
-                    f"'{prof['name']}' profili silinsin mi?") != QMessageBox.StandardButton.Yes:
-                return
-            self.profiles = [p for p in self.profiles if p["name"] != prof["name"]]
-            self._save_profiles()
-            self._rebuild_profile_buttons()
-            self.toast(f"Profil silindi: {prof['name']}")
+        if act is edit and mid:
+            self._open_mode_editor(mid)
+        elif delete is not None and act is delete and mid:
+            self._delete_mode(mid)
         elif act is reset:
             self.reset_profiles()
 
     def _add_profile(self):
-        dlg = ProfileDialog(self)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
-        prof = dlg.values()
-        if any(p["name"].lower() == prof["name"].lower() for p in self.profiles):
-            self.toast("Bu adda bir profil zaten var", ok=False)
-            return
-        self.profiles.append(prof)
-        self._save_profiles()
-        new_mode = next((m for m in self.mode_store.get("modes", [])
-                         if m.get("name") == prof["name"]), None)
-        if new_mode:
-            self.select_mode(new_mode["id"])
-        self.toast(f"Yeni profil eklendi: {prof['name']}")
+        self._open_mode_editor(None)
 
     # ---- fiziksel fan/profil tusu ----
     def on_helper_event(self, name):

@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """GUI mod kartları / v2 geçişi PyQt6 offscreen testleri (donanımsız)."""
+import copy
 import json
 import os
 import sys
@@ -98,6 +99,16 @@ class GuiModeTests(unittest.TestCase):
                           app.pl4_spin.value()), (27, 27, 215))
         self.assertGreater(app.cpu_cores.value(), 1)
         self.assertIn("builtin:balanced", {p.get("id") for p in app.profiles})
+        # Sistem ekstraları kartı: touchpad kısayolu ve pil şarj profili.
+        self.assertIn("touchpad_toggle", app.extra_checks)
+        self.assertIn("fn_lock", app.extra_checks)
+        self.assertGreaterEqual(app.charge_combo.findData("balanced"), 0)
+        app.helper.sent.clear()
+        app._extras_apply()
+        sent = [a for a, _t in app.helper.sent]
+        self.assertTrue(any(a[:2] == ["extras", "set"] and
+                            a[2] == "touchpad_toggle" for a in sent))
+        self.assertTrue(any(a[:2] == ["extras", "charge-profile"] for a in sent))
         app.close()
 
     def test_select_mode_writes_store_and_runtime(self):
@@ -187,6 +198,142 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(rules["ac"]["mode"], "builtin:balanced")
         app.close()
 
+
+
+    def test_copy_delete_reset_and_active_protection(self):
+        app = self._make_app()
+        orig_q = m.QMessageBox.question
+        m.QMessageBox.question = staticmethod(
+            lambda *a, **k: m.QMessageBox.StandardButton.Yes)
+        try:
+            self._run_copy_delete_reset(app)
+        finally:
+            m.QMessageBox.question = orig_q
+            app.close()
+
+    def _run_copy_delete_reset(self, app):
+        before = len(app.mode_store["modes"])
+        app._copy_mode("builtin:balanced")
+        self.assertEqual(len(app.mode_store["modes"]), before + 1)
+        copy_mode = next(m for m in app.mode_store["modes"]
+                         if m["name"] == "Dengeli (kopya)")
+        self.assertFalse(copy_mode["builtin"])
+        self.assertTrue(copy_mode["id"].startswith("u:"))
+        # Kullanıcı modu silinebilir.
+        app._delete_mode(copy_mode["id"])
+        self.assertFalse(any(m["id"] == copy_mode["id"]
+                             for m in app.mode_store["modes"]))
+        # Etkin kullanıcı modu silinmeye çalışılırsa korunur.
+        active = app.mode_store["active"]
+        app._delete_mode(active)
+        self.assertTrue(any(m["id"] == active for m in app.mode_store["modes"]))
+        # Yerleşik mod düzenlendikten sonra sıfırlanır.
+        bal = next(m for m in app.mode_store["modes"]
+                   if m["id"] == "builtin:balanced")
+        bal["fan"] = {"mode": "manual", "pct": 12}
+        bal["customized"] = True
+        app._reset_mode("builtin:balanced")
+        bal = next(m for m in app.mode_store["modes"]
+                   if m["id"] == "builtin:balanced")
+        self.assertEqual(bal["fan"]["mode"], "curve")
+        self.assertFalse(bal["customized"])
+        # Yerleşik mod silinemez.
+        app._delete_mode("builtin:eco")
+        self.assertTrue(any(m["id"] == "builtin:eco"
+                            for m in app.mode_store["modes"]))
+
+    def test_mode_editor_dialog_roundtrip_and_touchpad(self):
+        app = self._make_app()
+        mode = {
+            "id": "u:aaaaaaaa", "name": "Dolu Mod",
+            "description": "deneme", "icon": "game", "color": "#112233",
+            "tags": ["oyun", "test"],
+            "builtin": False, "customized": False,
+            "fan": {"mode": "manual", "pct": 66},
+            "power": {"pl1_w": 30, "pl2_w": 40, "pl4_w": None},
+            "cpu": {"governor": "powersave", "epp": "balance_power",
+                    "max_freq_pct": 80, "online_cpus": None},
+            "display": {"brightness_pct": 55},
+            "keyboard": {"color": [0, 255, 0], "brightness_pct": 70},
+            "battery": {"charge_profile": "stationary"},
+            "extras": {"touchpad_toggle": 0, "fn_lock": 1},
+        }
+        dlg = m.ModeEditorDialog(None, mode, app.mode_store,
+                                 modelib.normalize_caps(app.mode_caps))
+        got = dlg.mode_data()
+        for key in ("fan", "power", "cpu", "display", "keyboard",
+                    "battery", "extras"):
+            self.assertEqual(got[key], mode[key], key)
+        self.assertEqual(got["name"], "Dolu Mod")
+        self.assertEqual(got["tags"], ["oyun", "test"])
+        # Yeni mod: tüm alanlar varsayılan "dokunma" ile başlar.
+        new_dlg = m.ModeEditorDialog(None, None, app.mode_store,
+                                     modelib.normalize_caps(app.mode_caps))
+        new_dlg.name.setText("Dokunma Testi")
+        self.assertIsNone(new_dlg.mode_data()["fan"])
+        self.assertIsNone(new_dlg.mode_data()["extras"])
+        new_dlg.grp_fan.setChecked(True)
+        new_dlg.fan_mode.setCurrentIndex(new_dlg.fan_mode.findData("manual"))
+        new_dlg.fan_spin.setValue(48)
+        new_dlg.grp_extras.setChecked(True)
+        new_dlg.extra_combos["touchpad_toggle"].setCurrentIndex(
+            new_dlg.extra_combos["touchpad_toggle"].findData(0))
+        new_dlg.grp_keyboard.setChecked(True)
+        new_dlg.kbd_color_chk.setChecked(False)
+        new_dlg.kbd_brightness_chk.setChecked(True)
+        new_dlg.kbd_brightness_spin.setValue(45)
+        made = new_dlg.mode_data()
+        self.assertTrue(made["id"].startswith("u:"))
+        self.assertEqual(made["fan"], {"mode": "manual", "pct": 48})
+        self.assertEqual(made["extras"], {"touchpad_toggle": 0})
+        self.assertEqual(made["keyboard"], {"brightness_pct": 45})
+        dlg.close(); new_dlg.close()
+        app.close()
+
+    def test_open_editor_saves_new_mode_and_rules(self):
+        app = self._make_app()
+        saved = {}
+
+        class FakeDialog:
+            def __init__(self, parent, mode, store, caps, rules_only=False,
+                         start_tab=None):
+                saved["rules_only"] = rules_only
+                self.mode = {
+                    "id": "u:bbbbbbbb", "name": "Yeni Mod",
+                    "description": "test", "icon": "custom",
+                    "color": "#4f8cff", "tags": [],
+                    "builtin": False, "customized": False,
+                    "fan": {"mode": "ec_auto"}, "power": None,
+                    "cpu": None, "display": None, "keyboard": None,
+                    "battery": None,
+                    "extras": {"touchpad_toggle": 0},
+                }
+            def exec(self):
+                return m.QDialog.DialogCode.Accepted
+            def mode_data(self):
+                return copy.deepcopy(self.mode)
+            def auto_data(self):
+                return copy.deepcopy(self.mode_store_ref_auto)
+        # auto_data sınıf içinden store'a erişemez; basit kapanış kullan.
+        orig_cls = m.ModeEditorDialog
+        class FakeDialog2(FakeDialog):
+            def __init__(self, parent, mode, store, caps, rules_only=False,
+                         start_tab=None):
+                super().__init__(parent, mode, store, caps, rules_only, start_tab)
+                self._rules = json.loads(json.dumps(store.get("auto", {}).get("rules", [])))
+            def auto_data(self):
+                return copy.deepcopy(self._rules)
+        m.ModeEditorDialog = FakeDialog2
+        try:
+            app._open_mode_editor(None)
+        finally:
+            m.ModeEditorDialog = orig_cls
+        self.assertFalse(saved["rules_only"])
+        added = next((x for x in app.mode_store["modes"]
+                      if x["id"] == "u:bbbbbbbb"), None)
+        self.assertIsNotNone(added)
+        self.assertEqual(added["extras"], {"touchpad_toggle": 0})
+        app.close()
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

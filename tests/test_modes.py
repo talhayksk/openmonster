@@ -87,6 +87,31 @@ class RuntimeCompileTests(unittest.TestCase):
         self.assertRegex(text, r"mode_\d+_curve=40:30,50:40,60:55,70:70,80:85,90:100")
         self.assertNotIn("\n\n", text)
 
+    def test_compile_keyboard_battery_extras(self):
+        store = {
+            "schema": 2, "active": "u:deadbeef",
+            "auto": {"rules": [], "dwell_seconds": 10},
+            "modes": [{
+                "id": "u:deadbeef", "name": "Ekstra",
+                "fan": None, "power": None, "cpu": None, "display": None,
+                "keyboard": {"color": [0, 255, 0], "brightness_pct": 80},
+                "battery": {"charge_profile": "balanced"},
+                "extras": {"fn_lock": 1, "super_key": 0,
+                           "touchpad_toggle": 0, "usb_powershare": 1,
+                           "ac_auto_boot": 0},
+            }],
+        }
+        store = modes.normalize_store(store, CAPS)
+        text = modes.compile_runtime(store, {})
+        for want in ("mode_0_kbd_color=0,255,0",
+                     "mode_0_kbd_brightness=80",
+                     "mode_0_charge_profile=balanced",
+                     "mode_0_fn_lock=1", "mode_0_super_key=0",
+                     "mode_0_touchpad_toggle=0",
+                     "mode_0_usb_powershare=1",
+                     "mode_0_ac_auto_boot=0"):
+            self.assertIn(want, text)
+
     def test_webcam_and_sanitization(self):
         store = modes.default_store(CAPS)
         store["modes"][0]["name"] = "Ad\nEnjeksiyon=1"

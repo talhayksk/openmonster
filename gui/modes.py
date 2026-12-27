@@ -805,6 +805,21 @@ def compile_runtime(store, settings=None):
         display = mode.get("display")
         if isinstance(display, dict) and display.get("brightness_pct") is not None:
             lines.append(f"{p}brightness={int(display['brightness_pct'])}")
+        keyboard = mode.get("keyboard")
+        if isinstance(keyboard, dict):
+            color = keyboard.get("color")
+            if isinstance(color, (list, tuple)) and len(color) == 3:
+                lines.append(f"{p}kbd_color={int(color[0])},{int(color[1])},{int(color[2])}")
+            if keyboard.get("brightness_pct") is not None:
+                lines.append(f"{p}kbd_brightness={int(keyboard['brightness_pct'])}")
+        battery = mode.get("battery")
+        if isinstance(battery, dict) and battery.get("charge_profile"):
+            lines.append(f"{p}charge_profile={_clean_line(battery['charge_profile'], 24)}")
+        extras = mode.get("extras")
+        if isinstance(extras, dict):
+            for key in EXTRA_KEYS:
+                if extras.get(key) is not None:
+                    lines.append(f"{p}{key}={int(extras[key])}")
     cam = settings.get("webcam")
     if isinstance(cam, dict) and str(cam.get("device", "")).startswith("/dev/") \
             and isinstance(cam.get("controls"), dict):

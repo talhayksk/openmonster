@@ -18,6 +18,17 @@ open(os.path.join(sys.argv[1], "auto.conf"), "w").write(
 store["active"] = "builtin:performance"
 open(os.path.join(sys.argv[1], "perf.conf"), "w").write(
     modes.compile_runtime(store, {"webcam": None}))
+store["active"] = "u:deadbeef"
+store["modes"].append({
+    "id": "u:deadbeef", "name": "Ekstra", "icon": "custom",
+    "color": "#4f8cff",
+    "keyboard": {"color": [0, 255, 0], "brightness_pct": 80},
+    "battery": {"charge_profile": "balanced"},
+    "extras": {"fn_lock": 1, "super_key": 0, "touchpad_toggle": 0,
+               "usb_powershare": 1, "ac_auto_boot": 0},
+})
+open(os.path.join(sys.argv[1], "extra.conf"), "w").write(
+    modes.compile_runtime(store, {"webcam": None}))
 store["active"] = "auto"
 for r in store["auto"]["rules"]:
     if r["when"] == "game":
@@ -71,6 +82,9 @@ out="$(check game_bat.conf bat 1)"
 assert_out "$out" "RESOLVED=builtin:gaming"
 out="$(check perf.conf bat 1)"
 assert_out "$out" "ACTIVE=builtin:performance" "RESOLVED=builtin:performance"
+out="$(check extra.conf ac 0)"
+assert_out "$out" "RESOLVED=u:deadbeef" \
+    "      ek: kbd_color=0,255,0 kbd_brightness=80 charge_profile=balanced fn_lock=1 super_key=0 touchpad_toggle=0 usb_powershare=1 ac_auto_boot=0"
 out="$(check v1.conf ac 0)"
 assert_out "$out" "VERSION=1" "RESOLVED_NAME=Manuel fan" "RESOLVED=legacy:last"
 
