@@ -2742,7 +2742,8 @@ class Main(QMainWindow):
         fan = Card()
         fl = QVBoxLayout(fan)
         fl.setContentsMargins(18, 16, 18, 16)
-        fl.addWidget(make_title("FAN"))
+        fl.addLayout(self._title_row(
+            "FAN", self.reset_fan, "Fanı EC otomatiğine sıfırla"))
         seg = QHBoxLayout()
         seg.setSpacing(8)
         self.fan_group = QButtonGroup(self)
@@ -2807,6 +2808,10 @@ class Main(QMainWindow):
         morep.setToolTip("Seçili profili düzenle / sil")
         morep.clicked.connect(self._profile_menu)
         prof.addWidget(morep)
+        resetp = self._reset_btn(self.reset_profiles, "Profilleri varsayılanlara döndür")
+        resetp.setText("↺")
+        resetp.setFixedWidth(32)
+        prof.addWidget(resetp)
         fl.addLayout(prof)
         self.auto_profile_cb = QCheckBox("Açılışta ve AC/pilde otomatik uygula")
         self.auto_profile_cb.setToolTip("Root servisi kuruluysa bilgisayar açılışında, "
@@ -2828,7 +2833,9 @@ class Main(QMainWindow):
         kb = Card()
         kl = QVBoxLayout(kb)
         kl.setContentsMargins(18, 16, 18, 16)
-        kl.addWidget(make_title("KLAVYE IŞIĞI"))
+        kl.addLayout(self._title_row(
+            "KLAVYE IŞIĞI", self.reset_kbd,
+            "Klavyeyi beyaz %100'e sıfırla (animasyonu durdurur)"))
         self.kb_slider = QSlider(Qt.Orientation.Horizontal)
         self.kb_slider.setRange(0, 100)
         _kb_init = int(self.kbd.get("brightness", 100))
@@ -2911,7 +2918,9 @@ class Main(QMainWindow):
         bat = Card()
         bl = QVBoxLayout(bat)
         bl.setContentsMargins(18, 16, 18, 16)
-        bl.addWidget(make_title("BATARYA ŞARJ LİMİTİ"))
+        bl.addLayout(self._title_row(
+            "BATARYA ŞARJ LİMİTİ", self.reset_battery,
+            "Şarj limitini kapat (tam şarj)"))
         hb = QHBoxLayout()
         self.bat_spin = QSpinBox()
         self.bat_spin.setRange(10, 100)
@@ -2951,7 +2960,9 @@ class Main(QMainWindow):
         pw = Card()
         pl = QVBoxLayout(pw)
         pl.setContentsMargins(18, 16, 18, 16)
-        pl.addWidget(make_title("CPU GÜÇ LİMİTLERİ"))
+        pl.addLayout(self._title_row(
+            "CPU GÜÇ LİMİTLERİ", self.reset_power_limits,
+            "Güç limitlerini Dengeli profil varsayılanına döndür"))
         hp = QHBoxLayout()
         self.pl1_spin = QSpinBox()
         self.pl1_spin.setRange(5, 255)
@@ -2988,7 +2999,9 @@ class Main(QMainWindow):
         cpu = Card()
         cl = QVBoxLayout(cpu)
         cl.setContentsMargins(18, 16, 18, 16)
-        cl.addWidget(make_title("CPU PERFORMANS"))
+        cl.addLayout(self._title_row(
+            "CPU PERFORMANS", self.reset_cpu,
+            "Governor/EPP, maks. frekans ve çekirdek sayısını varsayılana döndür"))
         cf = QFormLayout()
         cf.setContentsMargins(0, 0, 0, 0)
         self.cpu_gov = QComboBox()
@@ -3038,7 +3051,8 @@ class Main(QMainWindow):
         scr = Card()
         sl = QVBoxLayout(scr)
         sl.setContentsMargins(18, 16, 18, 16)
-        sl.addWidget(make_title("EKRAN"))
+        sl.addLayout(self._title_row(
+            "EKRAN", self.reset_display, "Ekran parlaklığını %100'e döndür"))
         self.display_slider = QSlider(Qt.Orientation.Horizontal)
         self.display_slider.setRange(5, 100)
         cur_bl = backlight_pct()
@@ -3084,6 +3098,121 @@ class Main(QMainWindow):
         l.setWordWrap(True)
         return l
 
+    def _reset_btn(self, callback, tooltip):
+        b = QPushButton("Sıfırla")
+        b.setObjectName("segS")
+        b.setCursor(Qt.CursorShape.PointingHandCursor)
+        b.setToolTip(tooltip)
+        b.clicked.connect(lambda _=False: callback())
+        return b
+
+    def _title_row(self, text, callback, tooltip):
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        row.addWidget(make_title(text))
+        row.addStretch()
+        row.addWidget(self._reset_btn(callback, tooltip))
+        return row
+
+    def reset_fan(self):
+        self.fan_ec_auto()
+        self.fan_slider.setValue(55)
+        self.fan_val.setText("%55")
+        self.toast("Fan EC otomatiğine sıfırlandı")
+
+    def reset_kbd(self):
+        self.set_kbd_color(255, 255, 255, "Beyaz")
+        self.set_kbd_brightness(100, "Klavye parlaklık")
+        self.toast("Klavye beyaz %100'e sıfırlandı")
+
+    def reset_battery(self):
+        self.bat_spin.setValue(100)
+        self.run_root(["battery", "off"], "Batarya limiti kapatıldı")
+        self.toast("Batarya şarj limiti kapatıldı (tam şarj)")
+
+    def reset_power_limits(self):
+        pl1 = pl2 = 45
+        pl4 = 0
+        prof = next((p for p in self.profiles if p.get("name") == "Dengeli"), None)
+        if prof:
+            rt = self._profile_runtime(prof)
+            pl1 = _safe_int(rt.get("pl1_w", 45), 5, 255, 45)
+            pl2 = _safe_int(rt.get("pl2_w", pl1), 5, 255, pl1)
+            pl4 = _safe_int(rt.get("pl4_w", 0), 0, 255, 0)
+        self.pl1_spin.setValue(pl1)
+        self.pl2_spin.setValue(pl2)
+        self.pl4_spin.setValue(max(5, pl4))
+        self.run_root(["power", pl1, pl2], "Güç limitleri sıfırlandı")
+        if pl4 > 0:
+            self.run_root(["power", "pl4", pl4], "PL4 sıfırlandı")
+        self._save_last_settings({
+            "name": "Varsayılan güç", "pl1_w": pl1, "pl2_w": pl2, "pl4_w": pl4,
+        }, manual=True)
+        self.toast(f"Güç limitleri Dengeli varsayılanına döndü: {pl1} W")
+
+    def reset_cpu(self):
+        self.cpu_gov.setCurrentIndex(max(0, self.cpu_gov.findData("powersave")))
+        self.cpu_epp.setCurrentIndex(max(0, self.cpu_epp.findData("balance_performance")))
+        self.cpu_maxfreq.setValue(100)
+        self.cpu_cores.setValue(cpu_total_count())
+        self.apply_cpu_controls()
+        self.toast("CPU ayarları varsayılana döndü")
+
+    def reset_display(self):
+        self.display_slider.setValue(100)
+        self._display_apply()
+        self.toast("Ekran parlaklığı %100'e döndü")
+
+    def reset_webcam(self):
+        if not self._cam_ctrls:
+            self.toast("Webcam ayarı bulunamadı", ok=False)
+            return
+        for key, slider in self.cam_sliders.items():
+            ctrl = self._cam_ctrls.get(key)
+            if not ctrl or "min" not in ctrl or "max" not in ctrl:
+                continue
+            lo, hi = int(ctrl["min"]), int(ctrl["max"])
+            val = int(ctrl.get("default", ctrl.get("value", lo)))
+            val = max(lo, min(hi, val))
+            slider.blockSignals(True)
+            slider.setValue(val)
+            slider.blockSignals(False)
+            self.cam_vals[key].setText(str(val))
+        wb = self._cam_ctrls.get("white_balance_automatic")
+        if wb:
+            val = int(wb.get("default", 1))
+            self.cam_wb_auto.blockSignals(True)
+            self.cam_wb_auto.setChecked(bool(val))
+            self.cam_wb_auto.blockSignals(False)
+            self.cam_wb_auto.setEnabled(True)
+        temp = self._cam_ctrls.get("white_balance_temperature")
+        if temp and "min" in temp and "max" in temp:
+            lo, hi = int(temp["min"]), int(temp["max"])
+            val = int(temp.get("default", temp.get("value", lo)))
+            val = max(lo, min(hi, val))
+            self.cam_wb_temp.blockSignals(True)
+            self.cam_wb_temp.setRange(lo, hi)
+            self.cam_wb_temp.setValue(val)
+            self.cam_wb_temp.blockSignals(False)
+            self.cam_wb_val.setText(f"{val}K")
+            self.cam_wb_temp.setEnabled(not self.cam_wb_auto.isChecked())
+        self._webcam_apply(silent=True)
+        self.toast("Webcam ayarları varsayılana döndü")
+
+    def reset_profiles(self):
+        ans = QMessageBox.question(
+            self, "Profilleri sıfırla",
+            "Tüm profiller varsayılanlara dönecek ve özel profiller silinecek. "
+            "Devam edilsin mi?",
+            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
+            QMessageBox.StandardButton.No)
+        if ans != QMessageBox.StandardButton.Yes:
+            return
+        self.profiles = json.loads(json.dumps(DEFAULT_PROFILES))
+        self._save_profiles()
+        self._rebuild_profile_buttons()
+        self.toast("Profiller varsayılana döndü")
+
     # ---------- Sistem ----------
     CLEAN_ITEMS = (
         ("pkg", "Paket önbelleği (tümü, yeniden indirilebilir)", "root"),
@@ -3117,7 +3246,8 @@ class Main(QMainWindow):
         l = QVBoxLayout(card)
         l.setContentsMargins(18, 16, 18, 16)
         l.setSpacing(8)
-        l.addWidget(make_title("WEBCAM"))
+        l.addLayout(self._title_row(
+            "WEBCAM", self.reset_webcam, "Webcam ayarlarını sürücü varsayılanına döndür"))
 
         top = QHBoxLayout()
         top.setSpacing(8)

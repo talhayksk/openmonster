@@ -68,6 +68,9 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   süreler ya da manuel 1–1440 dk seçilerek `systemd-inhibit --what=idle:sleep`
   ile ekran kapanması/uyku engellenir; geri sayım gösterilir. CLI:
   `monsterctl awake <süre>|off|status [--json]` (`90m`, `2h`, `1h30m`, `120`).
+- **Ayar sıfırlama:** Her ayar kartında (fan, klavye, batarya, güç limitleri,
+  CPU, ekran, webcam, profiller) ilgili ayarı güvenli varsayılanına döndüren
+  “Sıfırla” düğmesi bulunur.
 - **Batarya:** Şarj limiti (%10–100 veya kapalı) ve hazır profiller:
   Tam / Dengeli %90 / Sabit %80.
 - **CPU güç limitleri:** intel-rapl üzerinden PL1/PL2/PL4.

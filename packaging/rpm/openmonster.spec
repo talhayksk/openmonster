@@ -102,6 +102,10 @@ systemctl daemon-reload >/dev/null 2>&1 || :
   profile on the first auto check; restore persisted last settings (fan,
   power limits, CPU governor/EPP/frequency/cores, profile label) into the
   controls page at startup.
+- Add per-section "Sifirla" reset buttons (Fan -> EC auto, keyboard -> white
+  100%, battery limit off, power limits -> Dengeli defaults, CPU default
+  governor/EPP/100%/all cores, display 100%, webcam driver defaults, profiles
+  -> default profiles).
 
 * Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.0-1
 - Add keep-screen-awake feature via systemd-inhibit (idle:sleep):
