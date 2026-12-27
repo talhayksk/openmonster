@@ -33,8 +33,11 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   ekstralarını (Fn kilidi, süper tuş, touchpad kısayolu, USB güç paylaşımı, AC
   ile açılış) taşıyabilir; bir grubu boş bırakmak o ayara dokunmamak demektir.
   Kartlara sağ tıklayıp düzenleyin, kopyalayın, silin veya yerleşik modu
-  sıfırlayın; “+ Yeni mod” kartı sekmeli mod editörünü açar. “Otomatik” modu
-  AC/pil/oyun kurallarına göre mod seçer (oyun varsayılan olarak yalnız AC’de).
+  sıfırlayın; “+ Yeni mod” kartı sekmeli mod editörünü açar. Editörde **Test et
+  (60 sn)** önizlemesi kaydetmeden dener; süre dolunca veya iptalde kayıtlı moda
+  dönülür. “Otomatik” modu AC/pil/oyun kurallarına göre mod seçer (oyun varsayılan
+  olarak yalnız AC’de). Modlar arasında `Ctrl+Alt+1..9` veya
+  `openmonster --apply-mode <mod-kimliği>` ile de geçilebilir.
   Eski `profiles.json` v1 profilleri ilk açılışta `profiles.json.v1.bak`
   yedeğiyle kayıpsız v2’ye taşınır. Mod tanımları
   `~/.config/openmonster/profiles.json` içinde saklanır, root servisi derlenmiş

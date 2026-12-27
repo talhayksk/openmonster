@@ -1329,8 +1329,9 @@ class ModeEditorDialog(QDialog):
     )
 
     def __init__(self, parent=None, mode=None, store=None, caps=None,
-                 rules_only=False, start_tab=None):
+                 rules_only=False, start_tab=None, preview_callback=None):
         super().__init__(parent)
+        self.preview_callback = preview_callback
         self.store = copy.deepcopy(store) if isinstance(store, dict) else {}
         self.caps = modelib.normalize_caps(caps)
         self.original = copy.deepcopy(mode) if isinstance(mode, dict) else {}
@@ -1369,7 +1370,19 @@ class ModeEditorDialog(QDialog):
         buttons.button(QDialogButtonBox.StandardButton.Cancel).setText("İptal")
         buttons.accepted.connect(self._accept)
         buttons.rejected.connect(self.reject)
-        outer.addWidget(buttons)
+        brow = QHBoxLayout()
+        if not self.rules_only and self.preview_callback is not None:
+            self.preview_btn = QPushButton("Test et (60 sn)")
+            self.preview_btn.setObjectName("ghost")
+            self.preview_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+            self.preview_btn.setToolTip(
+                "Kaydetmeden önce bu modun ayarlarını 60 saniye dene; "
+                "süre dolunca veya iptalde kayıtlı moda dönülür.")
+            self.preview_btn.clicked.connect(self._test_preview)
+            brow.addWidget(self.preview_btn)
+        brow.addStretch()
+        brow.addWidget(buttons)
+        outer.addLayout(brow)
         if hasattr(self, "name"):
             self.name.setFocus()
 
@@ -1732,40 +1745,52 @@ class ModeEditorDialog(QDialog):
         self.tabs.addTab(page, "Otomatik")
 
     # ---- doğrulama ve sonuç ----
-    def _accept(self):
-        if not self.rules_only:
-            name = self.name.text().strip()
-            if not name:
-                QMessageBox.warning(self, "Mod", "Mod adı boş olamaz.")
-                return
-            others = [m for m in self.store.get("modes", [])
-                      if isinstance(m, dict) and m.get("id") != self.mode_id]
-            if any(str(m.get("name", "")).casefold() == name.casefold()
-                   for m in others):
+    def _validate(self):
+        if self.rules_only:
+            return True
+        name = self.name.text().strip()
+        if not name:
+            QMessageBox.warning(self, "Mod", "Mod adı boş olamaz.")
+            return False
+        others = [m for m in self.store.get("modes", [])
+                  if isinstance(m, dict) and m.get("id") != self.mode_id]
+        if any(str(m.get("name", "")).casefold() == name.casefold()
+               for m in others):
+            QMessageBox.warning(self, "Mod", f"'{name}' adlı bir mod zaten var.")
+            return False
+        if self.grp_fan.isChecked() and self.fan_mode.currentData() == "curve":
+            if len(self.fan_curve.points()) < 2:
+                QMessageBox.warning(self, "Mod", "Fan eğrisi en az 2 nokta içermeli.")
+                return False
+        if self.grp_power.isChecked():
+            if not any(c.isChecked() for c in self.power_checks.values()):
                 QMessageBox.warning(self, "Mod",
-                                    f"'{name}' adlı bir mod zaten var.")
-                return
-            if self.grp_fan.isChecked() and self.fan_mode.currentData() == "curve":
-                if len(self.fan_curve.points()) < 2:
-                    QMessageBox.warning(self, "Mod", "Fan eğrisi en az 2 nokta içermeli.")
-                    return
-            if self.grp_power.isChecked():
-                if not any(c.isChecked() for c in self.power_checks.values()):
-                    QMessageBox.warning(self, "Mod",
-                                        "Güç grubu açıkken en az bir limit seçin.")
-                    return
-            if self.grp_keyboard.isChecked():
-                if (not self.kbd_color_chk.isChecked()
-                        and not self.kbd_brightness_chk.isChecked()):
-                    QMessageBox.warning(self, "Mod",
-                                        "Klavye grubu açıkken renk veya parlaklık seçin.")
-                    return
-            if self.grp_extras.isChecked():
-                if all(c.currentData() is None for c in self.extra_combos.values()):
-                    QMessageBox.warning(self, "Mod",
-                                        "Ekstralar grubu açıkken en az bir ayar seçin.")
-                    return
-        self.accept()
+                                    "Güç grubu açıkken en az bir limit seçin.")
+                return False
+        if self.grp_keyboard.isChecked():
+            if (not self.kbd_color_chk.isChecked()
+                    and not self.kbd_brightness_chk.isChecked()):
+                QMessageBox.warning(self, "Mod",
+                                    "Klavye grubu açıkken renk veya parlaklık seçin.")
+                return False
+        if self.grp_extras.isChecked():
+            if all(c.currentData() is None for c in self.extra_combos.values()):
+                QMessageBox.warning(self, "Mod",
+                                    "Ekstralar grubu açıkken en az bir ayar seçin.")
+                return False
+        return True
+
+    def _accept(self):
+        if self._validate():
+            self.accept()
+
+    def _test_preview(self):
+        if not self._validate():
+            return
+        if self.preview_callback is not None:
+            self.preview_callback(self.mode_data())
+            if hasattr(self, "preview_btn"):
+                self.preview_btn.setText("Test et (60 sn) · yeniden gönder")
 
     def auto_data(self):
         rules = []
@@ -2465,6 +2490,8 @@ class Main(QMainWindow):
         self._mode_state = None
         self._last_mode_state_ts = None
         self._mode_apply_pending = False
+        self._preview_active = False
+        self._mode_shortcuts = []
         geo = self.settings.get("window_geometry")
         if isinstance(geo, str) and geo:
             try:
@@ -3411,6 +3438,7 @@ class Main(QMainWindow):
         lay.addWidget(add_btn)
         self.mode_add_btn = add_btn
         lay.addStretch(1)
+        self._rebuild_mode_shortcuts()
         self._refresh_mode_ui()
 
     def _refresh_mode_ui(self):
@@ -3521,6 +3549,44 @@ class Main(QMainWindow):
         self.log(f"Mod seçildi: {self._mode_name(mode_id) or mode_id}")
         self.toast(f"Mod: {self._mode_name(mode_id) or mode_id}")
 
+    def _preview_mode_candidate(self, mode):
+        if not isinstance(mode, dict):
+            return
+        caps = mode_caps_now()
+        self.mode_caps = caps
+        store = copy.deepcopy(self.mode_store)
+        used = {m.get("id") for m in store.get("modes", [])
+                if isinstance(m, dict) and m.get("id") != mode.get("id")}
+        normalized = modelib.normalize_mode(copy.deepcopy(mode), caps, used)
+        modes = store.setdefault("modes", [])
+        replaced = False
+        for i, m in enumerate(modes):
+            if m.get("id") == normalized.get("id"):
+                modes[i] = normalized
+                replaced = True
+                break
+        if not replaced:
+            modes.append(normalized)
+        store["active"] = normalized.get("id")
+        store = modelib.normalize_store(store, caps)
+        try:
+            text = modelib.compile_runtime(store, self.settings)
+        except (OSError, TypeError, ValueError) as exc:
+            self.toast(f"Önizleme hazırlanamadı: {exc}", ok=False)
+            return
+        payload = base64.b64encode(text.encode("utf-8")).decode("ascii")
+        self._preview_active = True
+        self.log(f"Mod önizleme: {normalized.get('name', 'Mod')} (60 sn)")
+        self.run_root(["preview", payload, "60"], "Mod önizleme (60 sn)")
+        self.toast(f"60 sn deneme: {normalized.get('name', 'Mod')}", ok=True)
+
+    def _clear_mode_preview(self):
+        if not self._preview_active:
+            return
+        self._preview_active = False
+        self.run_root(["preview", "clear"])
+        self.log("Mod önizlemesi temizlendi.")
+
     def _persist_modes_store(self, apply_active=False, toast_text=None):
         caps = mode_caps_now()
         self.mode_caps = caps
@@ -3562,8 +3628,12 @@ class Main(QMainWindow):
                 return
             mode = copy.deepcopy(mode)
         dlg = ModeEditorDialog(self, mode, self.mode_store, caps,
-                               rules_only=rules_only, start_tab=start_tab)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
+                               rules_only=rules_only, start_tab=start_tab,
+                               preview_callback=self._preview_mode_candidate)
+        accepted = dlg.exec() == QDialog.DialogCode.Accepted
+        if self._preview_active:
+            self._clear_mode_preview()
+        if not accepted:
             return
         rules = dlg.auto_data()
         active = self.mode_store.get("active", modelib.AUTO_ID)
@@ -3695,6 +3765,24 @@ class Main(QMainWindow):
         self._persist_modes_store(
             apply_active=(active == mode_id or active == modelib.AUTO_ID),
             toast_text=f"Mod varsayılana döndü: {default.get('name', mode_id)}")
+
+    def _rebuild_mode_shortcuts(self):
+        for sc in getattr(self, "_mode_shortcuts", []):
+            try:
+                sc.setEnabled(False)
+                sc.deleteLater()
+            except RuntimeError:
+                pass
+        self._mode_shortcuts = []
+        modes = self.mode_store.get("modes", [])
+        for i, mode in enumerate(modes[:9]):
+            mid = mode.get("id")
+            if not mid:
+                continue
+            sc = QShortcut(QKeySequence(f"Ctrl+Alt+{i + 1}"), self)
+            sc.activated.connect(
+                lambda mode_id=mid: self.select_mode(mode_id))
+            self._mode_shortcuts.append(sc)
 
     def _mode_card_menu(self, mode_id, global_pos):
         menu = QMenu(self)
@@ -6385,6 +6473,13 @@ class Main(QMainWindow):
 
 
 def main():
+    apply_mode_id = None
+    if "--apply-mode" in sys.argv:
+        idx = sys.argv.index("--apply-mode")
+        if idx + 1 >= len(sys.argv) or sys.argv[idx + 1].startswith("--"):
+            print("kullanim: openmonster --apply-mode <mod>", file=sys.stderr)
+            sys.exit(2)
+        apply_mode_id = sys.argv[idx + 1]
     app = QApplication(sys.argv)
     app.setApplicationName(APP_ID)
     app.setApplicationVersion(APP_VERSION)
@@ -6398,8 +6493,11 @@ def main():
     probe = QLocalSocket()
     probe.connectToServer(server_name)
     if probe.waitForConnected(200):
-        probe.write(b"show\n")
-        probe.waitForBytesWritten(200)
+        if apply_mode_id:
+            probe.write(f"mode {apply_mode_id}\n".encode("utf-8"))
+        else:
+            probe.write(b"show\n")
+        probe.waitForBytesWritten(250)
         probe.disconnectFromServer()
         return
     lock = QLockFile(os.path.join(tempfile.gettempdir(), server_name + ".lock"))
@@ -6411,19 +6509,27 @@ def main():
     QLocalServer.removeServer(server_name)
     server = QLocalServer()
     server.listen(server_name)
-    hidden = "--tray" in sys.argv or "--minimized" in sys.argv
+    hidden = ("--tray" in sys.argv or "--minimized" in sys.argv
+              or bool(apply_mode_id))
     win = Main(start_hidden=hidden)
 
     def _activate_existing():
         while server.hasPendingConnections():
             sock = server.nextPendingConnection()
-            sock.waitForReadyRead(100)
-            sock.readAll()
+            sock.waitForReadyRead(150)
+            raw = bytes(sock.readAll()).decode("utf-8", "ignore")
             sock.disconnectFromServer()
             sock.deleteLater()
-            win.show_window()
+            if raw.startswith("mode "):
+                mid = raw[5:].strip().splitlines()[0] if raw[5:].strip() else ""
+                if mid:
+                    win.select_mode(mid)
+            else:
+                win.show_window()
 
     server.newConnection.connect(_activate_existing)
+    if apply_mode_id:
+        QTimer.singleShot(0, lambda: win.select_mode(apply_mode_id))
     if not hidden or not win.tray.isVisible():
         win.show()
     rc = app.exec()

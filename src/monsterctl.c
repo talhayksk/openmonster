@@ -68,6 +68,8 @@
 #define CPU_SYS_DIR          "/sys/devices/system/cpu"
 #define AUTO_CONFIG_DIR      "/etc/openmonster"
 #define AUTO_CONFIG_PATH     AUTO_CONFIG_DIR "/autoprofile.conf"
+#define AUTO_PREVIEW_PATH    AUTO_CONFIG_DIR "/preview.conf"
+#define AUTO_PREVIEW_UNTIL   "/run/openmonster/preview.until"
 #define TUXEDO_KBD_DIR       "/sys/devices/platform/tuxedo_keyboard"
 #define TUXEDO_CHARGE_PROFILE TUXEDO_KBD_DIR "/charging_profile/charging_profile"
 #define UNIWILL_PLATFORM_DIR "/sys/devices/platform/INOU0000:00"
@@ -2038,6 +2040,23 @@ static void auto_lock_release(int fd)
 	close(fd);
 }
 
+static int preview_status(time_t *until_out)
+{
+	FILE *f = fopen(AUTO_PREVIEW_UNTIL, "r");
+	if (!f) return 0;
+	long long until = 0;
+	int got = fscanf(f, "%lld", &until) == 1;
+	fclose(f);
+	if (!got || until <= (long long)time(NULL) ||
+	    access(AUTO_PREVIEW_PATH, R_OK) != 0) {
+		unlink(AUTO_PREVIEW_UNTIL);
+		unlink(AUTO_PREVIEW_PATH);
+		return 0;
+	}
+	if (until_out) *until_out = (time_t)until;
+	return 1;
+}
+
 static void apply_rapl_mode(const char *kind, int watts, int fan_failed,
 			    apply_result_t *res)
 {
@@ -2521,6 +2540,30 @@ static int cmd_autoprofile(int argc, char **argv)
 		return rc;
 	}
 
+	int preview_on = 0;
+	time_t preview_until = 0;
+	time_t preview_mtime = 0;
+	off_t preview_size = 0;
+	struct stat pst;
+	if (preview_status(&preview_until) &&
+	    parse_auto_config(AUTO_PREVIEW_PATH, &cfg) == 0) {
+		preview_on = 1;
+		loaded = 1;
+		if (stat(AUTO_PREVIEW_PATH, &pst) == 0) {
+			preview_mtime = pst.st_mtime;
+			preview_size = pst.st_size;
+		}
+		source_raw = ac_online_c();
+		source = source_raw == 1 ? 1 : 0;
+		game_on = game_running(cfg.game_process);
+		game_candidate = game_on;
+		game_candidate_since = time(NULL);
+		current = auto_pick_profile(&cfg, source, cfg.manual, game_on);
+		printf("autoprofile: mod onizlemesi aktif (bitis=%ld)\n",
+		       (long)preview_until);
+		fflush(stdout);
+	}
+
 	struct sigaction sa = { 0 };
 	sa.sa_handler = auto_signal;
 	sigaction(SIGINT, &sa, NULL);
@@ -2568,10 +2611,95 @@ static int cmd_autoprofile(int argc, char **argv)
 			kbd_size = 0;
 		}
 
+		// mod onizlemesi (60 sn TTL) basladi/bitti/yenilendi mi?
+		time_t pv_until = 0;
+		int pv_now = preview_status(&pv_until);
+		int pv_switch = 0;
+		if (pv_now && !preview_on) {
+			auto_config_t pv_cfg;
+			if (parse_auto_config(AUTO_PREVIEW_PATH, &pv_cfg) == 0) {
+				cfg = pv_cfg;
+				preview_on = 1;
+				preview_until = pv_until;
+				if (stat(AUTO_PREVIEW_PATH, &pst) == 0) {
+					preview_mtime = pst.st_mtime;
+					preview_size = pst.st_size;
+				}
+				pv_switch = 1;
+				printf("autoprofile: mod onizlemesi basladi (bitis=%ld)\n",
+				       (long)preview_until);
+				fflush(stdout);
+			} else {
+				unlink(AUTO_PREVIEW_PATH);
+				unlink(AUTO_PREVIEW_UNTIL);
+			}
+		} else if (!pv_now && preview_on) {
+			preview_on = 0;
+			pv_switch = 1;
+			printf("autoprofile: mod onizlemesi bitti; kayitli ayarlara donuluyor\n");
+			fflush(stdout);
+		} else if (pv_now && preview_on) {
+			struct stat ps;
+			if (stat(AUTO_PREVIEW_PATH, &ps) == 0 &&
+			    (ps.st_mtime != preview_mtime || ps.st_size != preview_size)) {
+				auto_config_t pv_cfg;
+				if (parse_auto_config(AUTO_PREVIEW_PATH, &pv_cfg) == 0) {
+					cfg = pv_cfg;
+					preview_until = pv_until;
+					preview_mtime = ps.st_mtime;
+					preview_size = ps.st_size;
+					pv_switch = 1;
+					printf("autoprofile: mod onizlemesi guncellendi\n");
+					fflush(stdout);
+				} else {
+					unlink(AUTO_PREVIEW_PATH);
+					unlink(AUTO_PREVIEW_UNTIL);
+					preview_on = 0;
+					pv_switch = 1;
+				}
+			}
+		}
+		if (pv_switch) {
+			if (!preview_on) {
+				have_stat = stat(path, &st) == 0;
+				if (have_stat) {
+					cfg_mtime = st.st_mtime;
+					cfg_size = st.st_size;
+				} else {
+					cfg_mtime = 0;
+					cfg_size = 0;
+				}
+				auto_config_t next;
+				if (parse_auto_config(path, &next) == 0) {
+					cfg = next;
+					loaded = 1;
+				} else {
+					auto_config_defaults(&cfg);
+					loaded = 0;
+				}
+			}
+			source_raw = ac_online_c();
+			source = source_raw == 1 ? 1 : 0;
+			game_on = game_running(cfg.game_process);
+			game_candidate = game_on;
+			game_candidate_since = time(NULL);
+			current = auto_pick_profile(&cfg, source, cfg.manual, game_on);
+			curve_inited = 0;
+			curve_last = -1;
+			if (!current && fan_touched) {
+				fan_restore_backup();
+				fan_touched = 0;
+			}
+			auto_apply_and_record(&cfg, current, source, game_on,
+					      &curve_inited, &curve_last,
+					      &fan_touched, 1, 0, NULL, !current);
+		}
+
 		// ayar dosyasi degisti mi? (GUI root yardimcisi atomik yazar)
 		have_stat = stat(path, &st) == 0;
 		int changed = auto_reload;
-		if (have_stat && (st.st_mtime != cfg_mtime || st.st_size != cfg_size))
+		if (!preview_on && have_stat &&
+		    (st.st_mtime != cfg_mtime || st.st_size != cfg_size))
 			changed = 1;
 		auto_reload = 0;
 		if (changed) {
@@ -2759,7 +2887,7 @@ static unsigned char *read_all_file(const char *path, size_t *out_len, size_t ma
 	return buf;
 }
 
-static int write_auto_config(const unsigned char *data, size_t len)
+static int write_config_file(const char *path, const unsigned char *data, size_t len)
 {
 	if (len == 0 || len > 262144) return -1;
 	if (mkdir(AUTO_CONFIG_DIR, 0755) != 0 && errno != EEXIST) {
@@ -2767,7 +2895,7 @@ static int write_auto_config(const unsigned char *data, size_t len)
 		return -1;
 	}
 	char tmp[256];
-	snprintf(tmp, sizeof(tmp), AUTO_CONFIG_PATH ".tmp.%ld", (long)getpid());
+	snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", path, (long)getpid());
 	FILE *f = fopen(tmp, "wb");
 	if (!f) {
 		perror("autoprofile: gecici dosya");
@@ -2780,13 +2908,18 @@ static int write_auto_config(const unsigned char *data, size_t len)
 	}
 	fclose(f);
 	chmod(tmp, 0644);
-	if (rename(tmp, AUTO_CONFIG_PATH) != 0) {
+	if (rename(tmp, path) != 0) {
 		perror("autoprofile: rename");
 		unlink(tmp);
 		return -1;
 	}
-	chmod(AUTO_CONFIG_PATH, 0644);
+	chmod(path, 0644);
 	return 0;
+}
+
+static int write_auto_config(const unsigned char *data, size_t len)
+{
+	return write_config_file(AUTO_CONFIG_PATH, data, len);
 }
 
 static int cmd_sysconfig(int argc, char **argv)
@@ -2810,6 +2943,57 @@ static int cmd_sysconfig(int argc, char **argv)
 	free(data);
 	if (rc != 0) return 1;
 	printf("Acilis ayarlari guncellendi: %s\n", AUTO_CONFIG_PATH);
+	return 0;
+}
+
+static int cmd_preview(int argc, char **argv)
+{
+	if (argc < 2) {
+		fprintf(stderr, "kullanim: monsterctl preview <base64|dosya> [sn] | clear\n");
+		return 2;
+	}
+	if (strcmp(argv[1], "clear") == 0) {
+		unlink(AUTO_PREVIEW_PATH);
+		unlink(AUTO_PREVIEW_UNTIL);
+		printf("Mod onizlemesi temizlendi.\n");
+		return 0;
+	}
+	int secs = 60;
+	if (argc >= 3 && parse_int_range(argv[2], 5, 600, &secs) != 0) {
+		fprintf(stderr, "onizleme suresi 5-600 saniye olmali\n");
+		return 2;
+	}
+	unsigned char *data = NULL;
+	size_t len = 0;
+	if (argv[1][0] == '/')
+		data = read_all_file(argv[1], &len, 262144);
+	else
+		data = b64_decode(argv[1], &len);
+	if (!data) {
+		fprintf(stderr, "onizleme ayar verisi cozulemedi.\n");
+		return 2;
+	}
+	int rc = write_config_file(AUTO_PREVIEW_PATH, data, len);
+	free(data);
+	if (rc != 0) return 1;
+	(void)mkdir(AUTO_RUN_DIR, 0755);
+	char tmp[256];
+	snprintf(tmp, sizeof(tmp), "%s.tmp.%ld", AUTO_PREVIEW_UNTIL, (long)getpid());
+	FILE *f = fopen(tmp, "w");
+	if (!f) {
+		unlink(AUTO_PREVIEW_PATH);
+		fprintf(stderr, "onizleme suresi yazilamadi.\n");
+		return 1;
+	}
+	fprintf(f, "%lld\n", (long long)time(NULL) + secs);
+	fclose(f);
+	chmod(tmp, 0644);
+	if (rename(tmp, AUTO_PREVIEW_UNTIL) != 0) {
+		unlink(tmp);
+		unlink(AUTO_PREVIEW_PATH);
+		return 1;
+	}
+	printf("Mod onizlemesi %d saniye icin kaydedildi.\n", secs);
 	return 0;
 }
 
@@ -3581,6 +3765,7 @@ static int helper_handle(char *line){
 			rc = 2;
 	}
 	else if (strcmp(tok[0], "sysconfig") == 0) rc = cmd_sysconfig(n, tok);
+	else if (strcmp(tok[0], "preview") == 0) rc = cmd_preview(n, tok);
 	else if (strcmp(tok[0], "cleanup") == 0) rc = cmd_cleanup(n, tok);
 	else if (strcmp(tok[0], "doctor") == 0) rc = cmd_doctor(n, tok);
 	else if (strcmp(tok[0], "tcc") == 0) rc = cmd_tcc(n, tok);
@@ -3682,6 +3867,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl cpu status | governor <..> | epp <..> | max <20-100> | cores <1-N>\n"
 		"  sudo monsterctl autoprofile [--interval <sn>] [--check] [--once]\n"
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
+		"  sudo monsterctl preview <base64|dosya> [sn] | clear  (mod onizleme)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
 		"v1.4.0");
@@ -3737,6 +3923,7 @@ int main(int argc, char **argv)
 	if (strcmp(argv[1], "cpu") == 0)     return cmd_cpu(argc - 1, argv + 1);
 	if (strcmp(argv[1], "autoprofile") == 0) return cmd_autoprofile(argc - 1, argv + 1);
 	if (strcmp(argv[1], "sysconfig") == 0) return cmd_sysconfig(argc - 1, argv + 1);
+	if (strcmp(argv[1], "preview") == 0) return cmd_preview(argc - 1, argv + 1);
 	if (strcmp(argv[1], "cleanup") == 0) return cmd_cleanup(argc - 1, argv + 1);
 	if (strcmp(argv[1], "helper") == 0)  return cmd_helper();
 	usage();

@@ -258,8 +258,14 @@ class GuiModeTests(unittest.TestCase):
             "battery": {"charge_profile": "stationary"},
             "extras": {"touchpad_toggle": 0, "fn_lock": 1},
         }
+        preview_seen = []
         dlg = m.ModeEditorDialog(None, mode, app.mode_store,
-                                 modelib.normalize_caps(app.mode_caps))
+                                 modelib.normalize_caps(app.mode_caps),
+                                 preview_callback=lambda md: preview_seen.append(md))
+        dlg.preview_btn.click()
+        self.assertEqual(len(preview_seen), 1)
+        self.assertEqual(preview_seen[0]["extras"],
+                         {"touchpad_toggle": 0, "fn_lock": 1})
         got = dlg.mode_data()
         for key in ("fan", "power", "cpu", "display", "keyboard",
                     "battery", "extras"):
@@ -296,7 +302,7 @@ class GuiModeTests(unittest.TestCase):
 
         class FakeDialog:
             def __init__(self, parent, mode, store, caps, rules_only=False,
-                         start_tab=None):
+                         start_tab=None, preview_callback=None):
                 saved["rules_only"] = rules_only
                 self.mode = {
                     "id": "u:bbbbbbbb", "name": "Yeni Mod",
@@ -318,8 +324,9 @@ class GuiModeTests(unittest.TestCase):
         orig_cls = m.ModeEditorDialog
         class FakeDialog2(FakeDialog):
             def __init__(self, parent, mode, store, caps, rules_only=False,
-                         start_tab=None):
-                super().__init__(parent, mode, store, caps, rules_only, start_tab)
+                         start_tab=None, preview_callback=None):
+                super().__init__(parent, mode, store, caps, rules_only,
+                                 start_tab, preview_callback)
                 self._rules = json.loads(json.dumps(store.get("auto", {}).get("rules", [])))
             def auto_data(self):
                 return copy.deepcopy(self._rules)
@@ -334,6 +341,37 @@ class GuiModeTests(unittest.TestCase):
         self.assertIsNotNone(added)
         self.assertEqual(added["extras"], {"touchpad_toggle": 0})
         app.close()
+
+
+    def test_preview_command_and_clear(self):
+        app = self._make_app()
+        app._rebuild_mode_shortcuts()
+        self.assertGreaterEqual(len(app._mode_shortcuts), 1)
+        mode = {
+            "id": "u:cccccccc", "name": "Önizleme Modu",
+            "description": "", "icon": "custom", "color": "#4f8cff",
+            "tags": [], "builtin": False, "customized": False,
+            "fan": {"mode": "manual", "pct": 44},
+            "power": None, "cpu": None, "display": None,
+            "keyboard": None, "battery": None,
+            "extras": {"touchpad_toggle": 0},
+        }
+        app.helper.sent.clear()
+        app._preview_mode_candidate(mode)
+        self.assertTrue(app._preview_active)
+        self.assertEqual(app.helper.sent[0][0][0], "preview")
+        self.assertEqual(app.helper.sent[0][0][2], "60")
+        import base64 as _b64
+        text = _b64.b64decode(app.helper.sent[0][0][1]).decode("utf-8")
+        self.assertIn("active=u:cccccccc", text)
+        self.assertIn("mode_", text)
+        self.assertIn("mode_10_touchpad_toggle=0", text)
+        app.helper.sent.clear()
+        app._clear_mode_preview()
+        self.assertFalse(app._preview_active)
+        self.assertEqual(app.helper.sent[0][0], ["preview", "clear"])
+        app.close()
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)
