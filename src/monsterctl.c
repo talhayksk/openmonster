@@ -123,12 +123,32 @@ static int led_read(const char *file, char *buf, size_t len)
 	return read_sys(path, buf, len);
 }
 
-/* Rengi LED'in multi_max_intensity araligina olcekle ve yaz. */
-static int kbd_write_color(int r, int g, int b)
+static int led_dev_exists(const char *base)
+{
+	char p[256];
+	snprintf(p, sizeof(p), "%s/max_brightness", base);
+	return access(p, R_OK) == 0;
+}
+
+static int led_dev_read(const char *base, const char *file, char *buf, size_t len)
+{
+	char p[256];
+	snprintf(p, sizeof(p), "%s/%s", base, file);
+	return read_sys(p, buf, len);
+}
+
+static int led_dev_write(const char *base, const char *file, const char *val)
+{
+	char p[256];
+	snprintf(p, sizeof(p), "%s/%s", base, file);
+	return write_sys(p, val);
+}
+
+static int kbd_color_to_led(const char *base, int r, int g, int b)
 {
 	char buf[96], v[32];
 	int mr = 255, mg = 255, mb = 255;
-	if (led_read("multi_max_intensity", buf, sizeof(buf)) == 0)
+	if (led_dev_read(base, "multi_max_intensity", buf, sizeof(buf)) == 0)
 		(void)sscanf(buf, "%d %d %d", &mr, &mg, &mb);
 	if (mr <= 0) mr = 255;
 	if (mg <= 0) mg = 255;
@@ -138,24 +158,50 @@ static int kbd_write_color(int r, int g, int b)
 	if (g > 0 && sg == 0) sg = 1;
 	if (b > 0 && sb == 0) sb = 1;
 	snprintf(v, sizeof(v), "%d %d %d", sr, sg, sb);
-	return led_write("multi_intensity", v);
+	return led_dev_write(base, "multi_intensity", v);
 }
 
-/* Parlakligi yuzde olarak yaz; yazilan degeri ve max'i dondur. */
-static int kbd_write_brightness_pct(int pct, int *out_bri, int *out_max)
+/* Rengi tercih edilen LED'e yaz; ikinci LED arayuzunun onbellegini de
+ * ayni renge getir. Monster/Tongfang kasalarda kernel uniwill-laptop
+ * surucusu uyku/uyanmada kendi LED rengini (varsayilan turkuaz) EC'ye
+ * geri yazabildigi icin iki arayuz senkron tutulur. */
+static int kbd_write_color(int r, int g, int b)
 {
-	char buf[32];
-	if (led_read("max_brightness", buf, sizeof(buf)) != 0) return -1;
+	const char *base = kbd_led_base();
+	const char *other = strcmp(base, KBD_LED_RGB) == 0 ?
+		KBD_LED_UNIWILL : KBD_LED_RGB;
+	int rc = kbd_color_to_led(base, r, g, b);
+	if (led_dev_exists(other))
+		(void)kbd_color_to_led(other, r, g, b);
+	return rc;
+}
+
+static int kbd_brightness_to_led(const char *base, int pct, int *out_bri, int *out_max)
+{
+	char buf[32], v[16];
+	if (led_dev_read(base, "max_brightness", buf, sizeof(buf)) != 0) return -1;
 	int maxb = atoi(buf);
 	if (maxb <= 0) maxb = 255;
 	int bri = maxb * pct / 100;
 	if (pct > 0 && bri < 1) bri = 1;
-	char v[16];
 	snprintf(v, sizeof(v), "%d", bri);
-	if (led_write("brightness", v) != 0) return -1;
+	if (led_dev_write(base, "brightness", v) != 0) return -1;
 	if (out_bri) *out_bri = bri;
 	if (out_max) *out_max = maxb;
 	return 0;
+}
+
+/* Parlakligi yuzde olarak yaz; yazilan degeri ve max'i dondur.
+ * Ikinci LED arayuzune de ayni parlakligi best-effort yazar. */
+static int kbd_write_brightness_pct(int pct, int *out_bri, int *out_max)
+{
+	const char *base = kbd_led_base();
+	const char *other = strcmp(base, KBD_LED_RGB) == 0 ?
+		KBD_LED_UNIWILL : KBD_LED_RGB;
+	int rc = kbd_brightness_to_led(base, pct, out_bri, out_max);
+	if (rc == 0 && led_dev_exists(other))
+		(void)kbd_brightness_to_led(other, pct, NULL, NULL);
+	return rc;
 }
 
 static int kbd_conf_write(int brightness, int r, int g, int b)
@@ -710,7 +756,11 @@ static int cmd_kbd(int argc, char **argv)
 		return 0;
 	}
 	if (strcmp(argv[1], "off") == 0) {
-		if (led_write("brightness", "0") != 0) { fprintf(stderr, "LED yazilamadi (root?)\n"); return 1; }
+		int bri = 0, mx = 0;
+		if (kbd_write_brightness_pct(0, &bri, &mx) != 0) {
+			fprintf(stderr, "LED yazilamadi (root?)\n");
+			return 1;
+		}
 		if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != 0) {
 			fprintf(stderr, "LED parlakligi uygulanmadi (%s)\n", led);
 			return 1;
@@ -2408,7 +2458,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.3.0)\n");
+		printf("OpenMonster tanilama (v1.3.1)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -3041,7 +3091,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl sysconfig <base64|dosya>   (GUI tarafindan kullanilir)\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.3.0");
+		"v1.3.1");
 }
 
 static void usage(void)
@@ -3053,7 +3103,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.3.0\n");
+		printf("monster-ctl v1.3.1\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

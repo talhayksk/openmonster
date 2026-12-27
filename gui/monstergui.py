@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.3.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.3.1 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -53,7 +53,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.3.0"
+APP_VERSION = "1.3.1"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -716,11 +716,14 @@ def save_settings(data):
 
 
 # ---------- klavye RGB (dogrudan sysfs; udev ile video grubu yazabilir) ----------
+def kbd_led_dirs():
+    return [d for d in KBD_LED_DIRS
+            if os.path.exists(os.path.join(d, "brightness"))]
+
+
 def kbd_led_dir():
-    for d in KBD_LED_DIRS:
-        if os.path.exists(os.path.join(d, "brightness")):
-            return d
-    return None
+    dirs = kbd_led_dirs()
+    return dirs[0] if dirs else None
 
 
 def load_kbd_settings(settings):
@@ -840,11 +843,7 @@ def kbd_conf_read_file():
     return out
 
 
-def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
-    """LED sysfs'e dogrudan yaz. Basariliysa True dondurur."""
-    d = kbd_led_dir()
-    if not d:
-        return False
+def _kbd_write_one(d, color, pct, turn_on_if_off):
     try:
         if color is not None:
             r, g, b = (max(0, min(255, int(x))) for x in color)
@@ -882,6 +881,15 @@ def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
         return True
     except OSError:
         return False
+
+
+def kbd_apply_direct(color=None, pct=None, turn_on_if_off=True):
+    """Tum klavye LED arayuzlerine yaz (rgb + uniwill). Ilk arayuz sonucu doner."""
+    dirs = kbd_led_dirs()
+    if not dirs:
+        return False
+    results = [_kbd_write_one(d, color, pct, turn_on_if_off) for d in dirs]
+    return results[0]
 
 
 def parse_version(value):

@@ -1,9 +1,14 @@
 #!/bin/sh
 # OpenMonster uyku/uyanma sonrasi ayarlari yeniden uygula.
 # systemd-sleep tarafindan $1=pre|post ve $2=suspend|hibernate... ile cagrilir.
+LOG=/run/openmonster-sleep.log
 if [ "$1" = "post" ]; then
     if [ -x /usr/bin/monsterctl ]; then
-        /usr/bin/monsterctl autoprofile --once >/dev/null 2>&1 || true
+        {
+            echo "$(date '+%Y-%m-%d %H:%M:%S') post $2: autoprofile --once"
+            /usr/bin/monsterctl autoprofile --once 2>&1
+            echo "rc=$?"
+        } >> "$LOG" 2>&1
     fi
 fi
 exit 0

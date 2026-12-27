@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.3.0
+Version:        1.3.1
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -91,11 +91,19 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.1-1
+- Fix keyboard color reverting to turquoise after suspend/resume: write
+  color and brightness to both LED interfaces (rgb:kbd_backlight and
+  uniwill:multicolor:kbd_backlight) so the uniwill-laptop driver's cached
+  teal state cannot override the chosen color on resume.
+- Log sleep/resume hook runs to /run/openmonster-sleep.log.
+
 * Sun Dec 27 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.3.0-1
 - Add keep-screen-awake feature via systemd-inhibit (idle:sleep):
   monsterctl awake <sure>|off|status [--json], GUI System page control with
   countdown and manual 1-1440 minute duration, tray quick durations.
 - Persist last selected duration in settings.
+- Add GitHub icon shortcut in sidebar and tray menu.
 
 * Sat Dec 26 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.2.2-1
 - Fix keyboard color persistence: make /etc/openmonster/kbd.conf the single
