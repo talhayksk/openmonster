@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.4.1
+Version:        1.4.2
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -92,6 +92,15 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.2-1
+- Redesign Controls and System pages with icon tabs (Cooling,
+  Performance, Lights & Display, Battery; Storage, Webcam, Extras,
+  Tools), move battery charge profile to Battery tab, fix clipped
+  sidebar icons (22x22 logical canvas), remember active section tabs.
+- UX follow-up fixes: primary focus ring, disabled sliders, Turkish
+  confirmation buttons, compact editor height, global auto-rules
+  wording, contextual accessible names.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.1-1
 - Add webcam power on/off via USB authorized, keyboard idle backlight
   timeout, UI/UX accessibility/contrast fixes (dark dialogs, focused

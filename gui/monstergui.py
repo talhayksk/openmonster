@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.4.1 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.4.2 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -56,7 +56,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.4.1"
+APP_VERSION = "1.4.2"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -134,12 +134,12 @@ NAV_ICON_KINDS = ("monitor", "controls", "system", "cleanup", "update", "log")
 
 def nav_icon(kind, color="#8b98ab"):
     """Menü için küçük çizgi ikonları (harici dosya gerektirmez)."""
-    pm = QPixmap(36, 36)
+    pm = QPixmap(44, 44)
     pm.fill(Qt.GlobalColor.transparent)
     pm.setDevicePixelRatio(2.0)
     p = QPainter(pm)
     p.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-    p.setPen(QPen(QColor(color), 1.6, Qt.PenStyle.SolidLine,
+    p.setPen(QPen(QColor(color), 1.8, Qt.PenStyle.SolidLine,
                   Qt.PenCapStyle.RoundCap, Qt.PenJoinStyle.RoundJoin))
     p.setBrush(Qt.BrushStyle.NoBrush)
     if kind == "monitor":
@@ -177,11 +177,67 @@ def nav_icon(kind, color="#8b98ab"):
         p.drawLine(12, 8, 12, 15)
         p.drawLine(9, 12, 12, 15)
         p.drawLine(12, 15, 15, 12)
-    else:
+    elif kind == "log":
         p.drawRoundedRect(3, 4, 18, 16, 2, 2)
         p.drawLine(7, 9, 10, 12)
         p.drawLine(10, 12, 7, 15)
         p.drawLine(12, 15, 17, 15)
+    elif kind == "fan":
+        p.drawEllipse(10, 10, 4, 4)
+        for ang in (0, 120, 240):
+            p.save()
+            p.translate(12, 12)
+            p.rotate(ang)
+            p.drawRoundedRect(QRectF(-2.2, -10, 4.4, 7), 2.2, 2.2)
+            p.restore()
+    elif kind == "gauge":
+        p.drawArc(QRectF(2.5, 4, 19, 19), 35 * 16, 290 * 16)
+        p.drawLine(12, 12, 17, 7)
+        p.drawEllipse(QRectF(10.5, 10.5, 3, 3))
+    elif kind == "sun":
+        p.drawEllipse(QRectF(7, 7, 10, 10))
+        for x1, y1, x2, y2 in ((12, 2, 12, 4.5), (12, 19.5, 12, 22),
+                               (2, 12, 4.5, 12), (19.5, 12, 22, 12),
+                               (4.8, 4.8, 6.5, 6.5), (17.5, 17.5, 19.2, 19.2),
+                               (4.8, 19.2, 6.5, 17.5), (17.5, 6.5, 19.2, 4.8)):
+            p.drawLine(int(round(x1)), int(round(y1)),
+                       int(round(x2)), int(round(y2)))
+    elif kind == "battery":
+        p.drawRoundedRect(QRectF(2.5, 6.5, 17, 11), 2, 2)
+        p.drawLine(21, 10, 21, 14)
+        p.drawLine(6, 9, 12, 9)
+        p.drawLine(6, 13, 14, 13)
+    elif kind == "disk":
+        p.drawRoundedRect(QRectF(3, 5, 18, 14), 2, 2)
+        p.drawLine(3, 13, 21, 13)
+        p.drawLine(15, 9, 18, 9)
+        p.drawEllipse(QRectF(6, 15.5, 2.5, 2.5))
+    elif kind == "webcam":
+        p.drawRoundedRect(QRectF(3.5, 4, 17, 12), 2, 2)
+        p.drawEllipse(QRectF(9, 7, 6, 6))
+        p.drawLine(12, 16, 12, 19)
+        p.drawLine(8, 20, 16, 20)
+    elif kind == "extras":
+        for x, y in ((4, 4), (13, 4), (4, 13), (13, 13)):
+            p.drawRoundedRect(QRectF(x, y, 6, 6), 1.5, 1.5)
+    elif kind == "tools":
+        p.drawLine(5, 19, 15, 9)
+        p.drawArc(QRectF(12, 3.5, 8, 8), 120 * 16, 200 * 16)
+        p.drawLine(5, 16, 7, 18)
+        p.drawLine(8, 12, 11, 14)
+    elif kind == "awake":
+        p.drawEllipse(QRectF(3, 3, 18, 18))
+        p.drawLine(12, 7, 12, 12)
+        p.drawLine(12, 12, 16, 14)
+    elif kind == "diag":
+        p.drawRoundedRect(QRectF(2.5, 4, 19, 16), 2, 2)
+        p.drawLine(5, 13, 8, 13)
+        p.drawLine(8, 13, 10, 8)
+        p.drawLine(10, 8, 13, 17)
+        p.drawLine(13, 17, 15, 12)
+        p.drawLine(15, 12, 19, 12)
+    else:
+        p.drawEllipse(QRectF(4, 4, 16, 16))
     p.end()
     return QIcon(pm)
 
@@ -2423,6 +2479,21 @@ QTabWidget::pane {{
     background: {C_CARD};
     margin-top: 6px;
 }}
+QTabWidget#sectionTabs::pane {{
+    background: transparent;
+    border: none;
+    margin-top: 4px;
+}}
+QTabWidget#sectionTabs QTabBar::tab {{
+    padding: 9px 18px;
+    font-size: 13px;
+    min-width: 110px;
+}}
+QTabWidget#sectionTabs QTabBar::tab:selected {{
+    background: #16233a;
+    color: #9cc2ff;
+    border-color: #2f4f7f;
+}}
 QTabBar::tab {{
     background: #0f1520;
     color: {C_MUTED};
@@ -2528,7 +2599,7 @@ class Gauge(QWidget):
         self.text = "-"
         self.sub = ""
         self.color = QColor(C_ACCENT)
-        self.setMinimumSize(140, 140)
+        self.setMinimumSize(118, 118)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
 
     def set_title(self, title):
@@ -2941,8 +3012,9 @@ class Main(QMainWindow):
 
     def _place_toast(self):
         cw = self.centralWidget()
+        y = cw.height() - self.toast_lbl.height() - 22
         self.toast_lbl.move(max(0, (cw.width() - self.toast_lbl.width()) // 2),
-                            max(0, int(cw.height() * 0.36)))
+                            max(8, y))
 
     def toast(self, text, ok=True):
         if not self.isVisible() and getattr(self, "tray", None) and self.tray.isVisible():
@@ -3559,7 +3631,7 @@ class Main(QMainWindow):
             b.setObjectName("nav")
             b.setCheckable(True)
             b.setIcon(nav_icon(kind, C_MUTED))
-            b.setIconSize(QSize(18, 18))
+            b.setIconSize(QSize(22, 22))
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda _=False, idx=i: self._go(idx))
             b.toggled.connect(
@@ -3648,6 +3720,7 @@ class Main(QMainWindow):
             "GitHub sürümlerini denetle, indir ve kur",
             "Root işlemlerinin günlüğü",
         ][idx])
+        self._update_section_subtitle()
         if (idx == 4 and not self._update_checked
                 and not self._update_busy):
             QTimer.singleShot(350, lambda: self._update_check(silent=False))
@@ -4341,12 +4414,147 @@ class Main(QMainWindow):
         return card
 
     # ---------- Kontroller ----------
+    def _add_scroll_tab(self, tabs, title, icon_kind, tooltip):
+        body = QWidget()
+        body.setObjectName("pageBody")
+        grid = QGridLayout(body)
+        grid.setContentsMargins(14, 14, 14, 14)
+        grid.setSpacing(14)
+        grid.setAlignment(Qt.AlignmentFlag.AlignTop)
+        sa = QScrollArea()
+        sa.setWidgetResizable(True)
+        sa.setFrameShape(QFrame.Shape.NoFrame)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sa.setWidget(body)
+        idx = tabs.addTab(sa, nav_icon(icon_kind, C_MUTED), title)
+        tabs.setTabToolTip(idx, tooltip)
+        return grid
+
+    def _update_tab_icons(self, tabs, kinds):
+        cur = tabs.currentIndex()
+        for i, kind in enumerate(kinds):
+            if i < tabs.count():
+                tabs.setTabIcon(i, nav_icon(
+                    kind, "#9cc2ff" if i == cur else C_MUTED))
+
+    def _section_tab_changed(self, tabs, kinds, key, idx):
+        self._update_tab_icons(tabs, kinds)
+        if self.settings.get(key) != idx:
+            self.settings[key] = idx
+            save_settings(self.settings)
+            if hasattr(self, "page_sub"):
+                self._update_section_subtitle()
+
+    def _init_section_tab(self, tabs, kinds, key):
+        idx = _safe_int(self.settings.get(key, 0), 0, len(kinds) - 1, 0)
+        tabs.blockSignals(True)
+        tabs.setCurrentIndex(idx)
+        tabs.blockSignals(False)
+        self._update_tab_icons(tabs, kinds)
+        tabs.currentChanged.connect(
+            lambda i, t=tabs, ks=kinds, k=key:
+            self._section_tab_changed(t, ks, k, i))
+
+    def _update_section_subtitle(self):
+        if not hasattr(self, "stack"):
+            return
+        idx = self.stack.currentIndex()
+        if idx == 1 and hasattr(self, "ctl_tabs"):
+            tips = ("Fan hızı ve EC otomatik fan",
+                    "CPU güç limitleri, governor/EPP ve frekans",
+                    "Klavye ışığı ve ekran parlaklığı",
+                    "Batarya şarj limiti ve pil şarj profili")
+            self.page_sub.setText(tips[self.ctl_tabs.currentIndex()]
+                                  if 0 <= self.ctl_tabs.currentIndex() < len(tips)
+                                  else "Kontroller")
+        elif idx == 2 and hasattr(self, "sys_tabs"):
+            tips = ("Disk sağlığı, kullanım ve okuma/yazma",
+                    "Kamera gücü, görüntü ayarları ve önizleme",
+                    "Sistem ekstraları (anlık uygulama)",
+                    "Ekranı açık tut ve tanılama")
+            self.page_sub.setText(tips[self.sys_tabs.currentIndex()]
+                                  if 0 <= self.sys_tabs.currentIndex() < len(tips)
+                                  else "Sistem")
+
+    def _charge_profile_card(self):
+        card = Card()
+        l = QVBoxLayout(card)
+        l.setContentsMargins(18, 16, 18, 16)
+        l.setSpacing(8)
+        l.addLayout(self._title_row(
+            "PİL ŞARJ PROFİLİ", self.reset_charge_profile,
+            "Dengeli şarj profiline dön"))
+        row = QHBoxLayout()
+        row.setSpacing(8)
+        self.charge_combo = QComboBox()
+        self.charge_combo.addItem("Yüksek Kapasiteli (Hızlı Şarj)", "high_capacity")
+        self.charge_combo.addItem("Dengeli Şarj", "balanced")
+        self.charge_combo.addItem("Sabit Mod (Yavaş Şarj)", "stationary")
+        self.charge_combo.setToolTip(
+            "tuxedo_keyboard sürücüsünün pil şarj profili; batarya şarj "
+            "limiti (%) diğer kartta kalır.")
+        row.addWidget(self.charge_combo, 1)
+        apply_btn = QPushButton("Profili uygula")
+        apply_btn.setObjectName("primary")
+        apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        apply_btn.setAccessibleName("Pil şarj profilini uygula")
+        apply_btn.clicked.connect(lambda: self._charge_profile_apply())
+        self.charge_profile_apply_btn = apply_btn
+        row.addWidget(apply_btn)
+        l.addLayout(row)
+        l.addWidget(self._hint(
+            "Hızlı şarj / dengeli / sabit yavaş şarj. Batarya şarj limiti (%) "
+            "ile bağımsızdır."))
+        self._charge_profile_refresh()
+        return card
+
+    def _charge_profile_refresh(self):
+        if not hasattr(self, "charge_combo"):
+            return
+        val = rread(CHARGE_PROFILE_PATH)
+        exists = os.path.exists(CHARGE_PROFILE_PATH)
+        self.charge_combo.setEnabled(exists)
+        if hasattr(self, "charge_profile_apply_btn"):
+            self.charge_profile_apply_btn.setEnabled(exists)
+        if val is not None:
+            idx = self.charge_combo.findData(val.strip())
+            if idx >= 0:
+                self.charge_combo.setCurrentIndex(idx)
+
+    def _charge_profile_apply(self, profile=None):
+        if not hasattr(self, "charge_combo"):
+            return
+        profile = profile or self.charge_combo.currentData() or "balanced"
+        self.run_root(["extras", "charge-profile", profile],
+                      "Pil şarj profili")
+        QTimer.singleShot(900, self._charge_profile_refresh)
+
+    def reset_charge_profile(self):
+        self._charge_profile_apply("balanced")
+
     def _page_controls(self):
         page = QWidget()
         page.setObjectName("pageBody")
-        grid = QGridLayout(page)
-        grid.setContentsMargins(0, 0, 0, 0)
-        grid.setSpacing(14)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.ctl_tabs = QTabWidget()
+        self.ctl_tabs.setObjectName("sectionTabs")
+        self.ctl_tabs.setDocumentMode(True)
+        outer.addWidget(self.ctl_tabs)
+        ctl_kinds = ["fan", "gauge", "sun", "battery"]
+        cool_grid = self._add_scroll_tab(
+            self.ctl_tabs, "Soğutma", "fan",
+            "Fan hızı, fan grubu ve EC otomatik fan")
+        perf_grid = self._add_scroll_tab(
+            self.ctl_tabs, "Performans", "gauge",
+            "CPU güç limitleri, governor/EPP, frekans ve çekirdek")
+        light_grid = self._add_scroll_tab(
+            self.ctl_tabs, "Işık ve Ekran", "sun",
+            "Klavye ışığı/animasyonları ve ekran parlaklığı")
+        bat_grid = self._add_scroll_tab(
+            self.ctl_tabs, "Batarya", "battery",
+            "Batarya şarj limiti ve pil şarj profili")
 
         # Fan
         fan = Card()
@@ -4394,7 +4602,8 @@ class Main(QMainWindow):
             "Manuel modda %30 altına inmek ısınma riski taşır. Fan, güç, CPU ve "
             "ekranı birlikte uygulamak için İzleme sayfasındaki mod kartlarını kullanın."))
         self.fan_slider.valueChanged.connect(lambda v: self.fan_val.setText(f"%{v}"))
-        grid.addWidget(fan, 0, 0)
+        cool_grid.addWidget(fan, 0, 0)
+        cool_grid.setColumnStretch(0, 1)
 
         # Klavye
         kb = Card()
@@ -4501,7 +4710,7 @@ class Main(QMainWindow):
         stop.clicked.connect(lambda: self._stop_anim())
         abrow.addWidget(stop)
         kl.addLayout(abrow)
-        grid.addWidget(kb, 0, 1)
+        light_grid.addWidget(kb, 0, 0)
 
         # Batarya
         bat = Card()
@@ -4544,7 +4753,10 @@ class Main(QMainWindow):
         hb2.addWidget(applyb)
         bl.addLayout(hb2)
         bl.addWidget(self._hint("Batarya ömrü için %60–80 aralığı idealdir."))
-        grid.addWidget(bat, 1, 0)
+        bat_grid.addWidget(bat, 0, 0)
+        bat_grid.addWidget(self._charge_profile_card(), 0, 1)
+        bat_grid.setColumnStretch(0, 1)
+        bat_grid.setColumnStretch(1, 1)
 
         # Guc
         pw = Card()
@@ -4587,7 +4799,7 @@ class Main(QMainWindow):
         hp2.addWidget(ab)
         pl.addLayout(hp2)
         pl.addWidget(self._hint("PL1 sürekli, PL2 kısa süreli boost, PL4 tepe güç tavanıdır."))
-        grid.addWidget(pw, 1, 1)
+        perf_grid.addWidget(pw, 0, 0)
 
         # CPU performans
         cpu = Card()
@@ -4640,7 +4852,9 @@ class Main(QMainWindow):
         cl.addLayout(crow)
         cl.addWidget(self._hint("Frekans üst sınırı ve çekirdek sayısı anında uygulanır; "
                                 "yeniden başlatmada sıfırlanabilir."))
-        grid.addWidget(cpu, 2, 0)
+        perf_grid.addWidget(cpu, 0, 1)
+        perf_grid.setColumnStretch(0, 1)
+        perf_grid.setColumnStretch(1, 1)
 
         # Ekran
         scr = Card()
@@ -4667,17 +4881,13 @@ class Main(QMainWindow):
         sb.clicked.connect(self._display_apply)
         srow.addWidget(sb)
         sl.addLayout(srow)
-        sl.addWidget(self._hint("Parlaklık profillere de kaydedilebilir; "
+        sl.addWidget(self._hint("Parlaklık profillerde de saklanır; "
                                 "AC ve pil için ayrı değer kullanabilirsiniz."))
-        grid.addWidget(scr, 2, 1)
-
-        grid.setColumnStretch(0, 1)
-        grid.setColumnStretch(1, 1)
-        grid.setRowStretch(0, 0)
-        grid.setRowStretch(1, 0)
-        grid.setRowStretch(2, 0)
-        grid.setRowStretch(3, 1)
-        return self._wrap_scroll(page)
+        light_grid.addWidget(scr, 0, 1)
+        light_grid.setColumnStretch(0, 1)
+        light_grid.setColumnStretch(1, 1)
+        self._init_section_tab(self.ctl_tabs, ctl_kinds, "last_ctl_tab")
+        return page
 
     def _wrap_scroll(self, content):
         content.setObjectName("pageBody")
@@ -5336,9 +5546,9 @@ class Main(QMainWindow):
         head.addWidget(ref)
         l.addLayout(head)
         l.addWidget(self._hint(
-            "Hemen uygula (kalıcı değil) — Uniwill sürücüsü ve tuxedo_keyboard "
-            "üzerinden anlık yazılır. Kalıcı bir moda dahil etmek için mod "
-            "editörünün Sistem sekmesini kullanın."))
+            "Hemen uygula (kalıcı değil) — Uniwill sürücüsü üzerinden anlık "
+            "yazılır. Kalıcı bir moda dahil etmek için mod editörünün Sistem "
+            "sekmesini kullanın."))
         grid = QGridLayout()
         grid.setHorizontalSpacing(18)
         grid.setVerticalSpacing(6)
@@ -5351,15 +5561,6 @@ class Main(QMainWindow):
         l.addLayout(grid)
         row = QHBoxLayout()
         row.setSpacing(8)
-        row.addWidget(QLabel("Pil şarj profili"))
-        self.charge_combo = QComboBox()
-        self.charge_combo.addItem("Yüksek Kapasiteli (Hızlı Şarj)", "high_capacity")
-        self.charge_combo.addItem("Dengeli Şarj", "balanced")
-        self.charge_combo.addItem("Sabit Mod (Yavaş Şarj)", "stationary")
-        self.charge_combo.setToolTip(
-            "tuxedo_keyboard sürücüsünün pil şarj profili; batarya şarj "
-            "limiti (%) Kontroller sayfasındaki Batarya kartında kalır.")
-        row.addWidget(self.charge_combo)
         row.addStretch()
         apply_btn = QPushButton("Ekstraları uygula")
         apply_btn.setObjectName("primary")
@@ -5369,9 +5570,6 @@ class Main(QMainWindow):
         self.extras_apply_btn = apply_btn
         row.addWidget(apply_btn)
         l.addLayout(row)
-        l.addWidget(self._hint(
-            "Fn touchpad kısayolu dokunmatiği değil, Uniwill Fn değiştirme "
-            "işlevini etkiler."))
         self._extras_refresh()
         return card
 
@@ -5403,9 +5601,10 @@ class Main(QMainWindow):
         args = ["extras", "apply"]
         for key, (chk, _path) in self.extra_checks.items():
             args.append("1" if chk.isChecked() else "0")
-        prof = (self.charge_combo.currentData()
-                if hasattr(self, "charge_combo") else "balanced")
-        args.append(prof or "balanced")
+        cur_prof = (rread(CHARGE_PROFILE_PATH) or "balanced").strip()
+        if cur_prof not in ("high_capacity", "balanced", "stationary"):
+            cur_prof = "balanced"
+        args.append(cur_prof)
         if hasattr(self, "extras_apply_btn"):
             self.extras_apply_btn.setEnabled(False)
         self.log("Sistem ekstraları uygulanıyor…")
@@ -5431,22 +5630,42 @@ class Main(QMainWindow):
     def _page_system(self):
         page = QWidget()
         page.setObjectName("pageBody")
-        l = QVBoxLayout(page)
-        l.setContentsMargins(0, 0, 0, 0)
-        l.setSpacing(14)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(0)
+        self.sys_tabs = QTabWidget()
+        self.sys_tabs.setObjectName("sectionTabs")
+        self.sys_tabs.setDocumentMode(True)
+        outer.addWidget(self.sys_tabs)
+        sys_kinds = ["disk", "webcam", "extras", "tools"]
+        disk_grid = self._add_scroll_tab(
+            self.sys_tabs, "Depolama", "disk",
+            "Disk kullanımı, sıcaklık ve okuma/yazma hızları")
+        webcam_grid = self._add_scroll_tab(
+            self.sys_tabs, "Webcam", "webcam",
+            "Kamera gücü, görüntü ayarları ve canlı önizleme")
+        extras_grid = self._add_scroll_tab(
+            self.sys_tabs, "Ekstralar", "extras",
+            "Fn kilidi, touchpad kısayolu, USB güç paylaşımı vb.")
+        tools_grid = self._add_scroll_tab(
+            self.sys_tabs, "Araçlar", "tools",
+            "Ekranı açık tut ve tanılama araçları")
 
         top = QHBoxLayout()
         top.setSpacing(14)
         self.g_diskuse = Gauge("DISK KULLANIM", "%", 100)
         self.g_disktemp = Gauge("DISK SICAKLIK", "°C", 100)
+        top.setAlignment(Qt.AlignmentFlag.AlignTop)
         for g in (self.g_diskuse, self.g_disktemp):
             card = Card()
+            card.setFixedHeight(220)
             cl = QVBoxLayout(card)
             cl.setContentsMargins(8, 8, 8, 8)
             cl.addWidget(g)
             top.addWidget(card, 1)
 
         sp = Card()
+        sp.setFixedHeight(220)
         sl = QVBoxLayout(sp)
         sl.setContentsMargins(18, 16, 18, 16)
         sl.addWidget(make_title("DISK"))
@@ -5477,10 +5696,11 @@ class Main(QMainWindow):
         sl.addWidget(self.disk_free)
         sl.addStretch()
         top.addWidget(sp, 1)
-        l.addLayout(top)
+        disk_grid.addLayout(top, 0, 0)
+        disk_grid.setColumnStretch(0, 1)
 
-        l.addWidget(self._webcam_card())
-        l.addWidget(self._extras_card())
+        webcam_grid.addWidget(self._webcam_card(), 0, 0)
+        extras_grid.addWidget(self._extras_card(), 0, 0)
 
         aw = Card()
         al = QVBoxLayout(aw)
@@ -5520,7 +5740,7 @@ class Main(QMainWindow):
         self.awake_status = QLabel("Ekran açık tutma: kapalı")
         self.awake_status.setObjectName("muted")
         al.addWidget(self.awake_status)
-        l.addWidget(aw)
+        tools_grid.addWidget(aw, 0, 0)
 
         diag = Card()
         dl = QVBoxLayout(diag)
@@ -5545,9 +5765,9 @@ class Main(QMainWindow):
         drow.addWidget(tccbtn)
         drow.addStretch()
         dl.addLayout(drow)
-        l.addWidget(diag)
-        l.addStretch()
-        return self._wrap_scroll(page)
+        tools_grid.addWidget(diag, 1, 0)
+        self._init_section_tab(self.sys_tabs, sys_kinds, "last_sys_tab")
+        return page
 
     def start_awake(self, minutes=None, tray=False):
         if minutes is None:

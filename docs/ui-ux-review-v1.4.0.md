@@ -221,3 +221,32 @@ OpenMonster v1.4.0'ın ana penceresi ve mod v2 modeli sağlam bir temel sunuyor;
 ### 6.3 Sonuç
 
 Düzeltme turu ana hedefleri büyük ölçüde tutturdu: koyu tema diyalogları, kontrast, Kontroller sayfasındaki kavram karmaşası, kart simgeleri, menü keşfi, tray ve editör bilgi mimarisi belirgin şekilde iyileşti; yeni P0 yok. Bir sonraki kısa turda R1–R3 (etkin kartın ilk açılışta görünmesi, devre dışı kaydırıcı stili, `#primary` odak halkası) ve S eforlu R4–R9 metin/boyut düzeltmeleri kapatılırsa önceki rapordaki P1'lerin tamamı kapanmış olur.
+
+---
+
+## 7. Sekmeli Kontroller/Sistem ve ikon doğrulaması (v1.4.2 taslak)
+
+**İnceleme:** 28 Aralık 2026; `/tmp/opencode/ui-review-tabs2/` altındaki 10 görsel (01-monitor, 4 Kontroller sekmesi, 4 Sistem sekmesi, 04-sidebar) ve güncel `gui/monstergui.py` (QSS, `nav_icon`, `_add_scroll_tab`, `_init_section_tab`). Kod değiştirilmedi.
+
+### 7.1 Sidebar ikonları
+- **Doğrulandı, düzeldi.** `04-sidebar.png`: altı ikon da (İzleme, Kontroller, Sistem, Temizlik, Güncelleme, Çıktı) 22×22 mantıksal tuval içinde tam ve kesilmeden görünüyor; metin hizası ve çizgi kalınlıkları tutarlı. 44×44 @2x + `iconSize=22` çözümü doğru sonuç vermiş.
+
+### 7.2 Sekmeli düzen değerlendirmesi
+- **Hiyerarşi ve keşfedilebilirlik:** Sayfa başlığı → sekmeye göre değişen alt başlık → ikonlu sekmeler → kart sırası net; seçili sekme metni/ikonu `#9cc2ff`, diğerleri soluk; tooltip ve son sekmenin hatırlanması çalışıyor. 4 sekme 1280 px'te ~600 px, 880 px minimumda ~636 px içerikte taşmadan sığıyor.
+- **Kontroller:** Sıra mantıklı (Soğutma → Performans → Işık & Ekran → Batarya). "Pil şarj profili"nin Sistem'den Batarya'ya taşınması kavramsal olarak doğru; "Limiti uygula"/"Profili uygula" ayrımı net. Batarya ve Performans sekmeleri dengeli; Soğutma tek kartla seyrek.
+- **Sistem:** 4 sekme iyi bölünmüş. Depolama'daki 3×220 px kart satırı dengeli; Webcam kartı viewport'a rahat sığıyor ve devre dışı kaydırıcılar artık gri (R2 doğrulandı); Ekstralar ve Araçlar sade.
+- **Boş alan / kart yükseklikleri:** Tek kartlı sekmelerde kart ~1010 px'e yayılıyor ve alt yarı tamamen boş (Soğutma, Ekstralar). İki kolonlu sekmelerde eşit satır yüksekliği kısa kartlarda iç boşluk üretiyor: Performans'ta "CPU Güç Limitleri" kartında ~70 px, Işık & Ekran'da "Ekran" kartında ~120 px. Depolama'daki sabit 220 px yükseklik iyi çalışıyor; diğer sekmelerde de içerik yüksekliğine oturan kartlar daha derli toplu durur.
+- **İkon tutarlılığı:** Sekme ikonları sidebar ailesiyle uyumlu (fan, gösterge, güneş, pil, disk, webcam, kaydırıcı, anahtar). Tek anlam çakışması: "Ekstralar" sekmesi, sidebar'daki "Kontroller" ile aynı üç kaydırıcı ikonunu kullanıyor.
+
+### 7.3 Yeni regresyonlar ve kalan notlar
+- **Y1 — P2 (yeni, görünür etiket): "Işık & Ekran" sekmesi "Işık _Ekran" olarak çiziliyor.** `addTab(..., "Işık & Ekran")` (satır 4553) içindeki `&` Qt tarafından mnemonic işareti sayılıyor ve alt çizgiye dönüşüyor; `02-controls-2-Işık__Ekran.png`'de "Işık _Ekran" görünüyor. *Öneri:* etiketi **"Işık ve Ekran"** yap veya mnemonic istemiyorsan **"Işık && Ekran"** kullan. **S**
+- **Y2 — P2 (yeni, boş alan dengesi):** Tek kartlı sekmelerde aşırı geniş kart + boş alt yarı, iki kolonlu sekmelerde eşit yükseklik yüzünden kart içi ölü alan var (7.2). *Öneri:* tek kartlı sekmelerde karta `setMaximumWidth(760–820)` ve sola hizalama; iki kolonlu ızgarada kartlara dikey `QSizePolicy.Maximum` verip içeriğe göre yükseklik (veya kısa karta anlamlı ikinci satır: Ekran → AC/Pil parlaklıkları, Güç → anlık PL1/PL2 W). **S–M**
+- **Y3 — P2 (kalan): Toast kart içeriğinin üstüne biniyor.** Konum hâlâ `y = height × 0.36` (3016–3017). Dört görselde "Güncelleme yok; sürümünüz güncel" toast'ı Webcam önizlemesi, Ekstralar ipucu, Batarya ve Araçlar kartlarının üzerinde. *Öneri:* toast'ı başlık altına (sağ üst) veya sağ alta taşı; `Qt.WidgetAttribute.WA_TransparentForMouseEvents` ekle. **S**
+- **Y4 — P3 (kopya):** Ekstralar başlığındaki "Pil şarj profili Batarya sekmesine taşındı." göç notu gibi duruyor → "Pil şarj profili Batarya sekmesindedir."; kart altındaki touchpad cümlesi etiketi ("dokunmatiği kapatmaz") tekrar ediyor, tek satıra indirilebilir. **S**
+- **Y5 — P3 (düşük):** "Ekstralar" sekme ikonu yerine toggle/list ikonu anlam ayrımını netleştirir. `01-monitor.png`'de mod şeridinin iki ucu başlıksız yarım kart gösteriyor (kaydırmanın göstergesi olarak kabul edilebilir; kenar fade'i okunabilirliği artırır); altta BATARYA / GÜÇ LİMİTLERİ kartlarının yalnız başlıkları görünüyor, değerler hâlâ kaydırmada (R9 artığı).
+
+### 7.4 Önceki R1–R9 durumu
+R1 (etkin kart görünürlüğü: `showEvent` + gecikmeli tekrar deneme), R2 (devre dışı kaydırıcı stili), R3 (`#primary:focus`), R4 (Sistem sekmesi metni), R6 (editör yüksekliği %58 / en fazla 640 px), R7 ("Otomatik kurallar" sekme adı), R8 (bağlamlı `accessibleName`'ler) ve R5 (`ask_confirm` / `show_message` ile Türkçe düğmeler) **kapandı**. R9 kısmen: kart başlıkları ilk görünümde ama değerler ekran altında.
+
+### 7.5 Sonuç
+Sidebar ikon kırpılması tamamen düzeldi; sekmeli Kontroller/Sistem düzeni önceki tek uzun sayfalara göre belirgin şekilde daha taranabilir ve ilk bakışta anlaşılır. Yeni P0/P1 yok. Kalan işler düşük eforlu: Y1 etiket düzeltmesi, Y2 kart genişlik/yükseklik politikası, Y3 toast konumu ve Y4–Y5 kopya/ikon cilası.

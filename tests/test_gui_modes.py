@@ -117,6 +117,12 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(app.settings.get("kbd_idle_timeout_min"), 5)
         self.assertIn("kbd_idle_timeout=300", app._build_autoprofile())
         self.assertTrue(hasattr(app, "cam_power_btn"))
+        self.assertEqual(
+            [app.ctl_tabs.tabText(i) for i in range(app.ctl_tabs.count())],
+            ["Soğutma", "Performans", "Işık ve Ekran", "Batarya"])
+        self.assertEqual(
+            [app.sys_tabs.tabText(i) for i in range(app.sys_tabs.count())],
+            ["Depolama", "Webcam", "Ekstralar", "Araçlar"])
         app.close()
 
     def test_select_mode_writes_store_and_runtime(self):
