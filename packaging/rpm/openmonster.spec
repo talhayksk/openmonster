@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.7.0
+Version:        1.7.1
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -94,6 +94,12 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.7.1-1
+- Add `monsterctl report` diagnostic report (probe + doctor + hardware
+  profile, no serial/MAC/username) and GUI copy/save report buttons in
+  System > Tools for model compatibility feedback.
+- Add GitHub compatibility issue template and README feedback section.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.7.0-1
 - Add Clevo backend via /dev/tuxedo_io ioctls (fan manual/auto/curve)
   and standard charge_control_end_threshold battery limit; generic

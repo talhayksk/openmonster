@@ -89,6 +89,19 @@ Sihirbazda eksik `v4l-utils` veya `acpi_call` için kullanıcı onayıyla paket
 yöneticisi (pacman/apt/dnf/zypper) kullanılabilir. AUR veya üçüncü taraf depo
 otomatik eklenmez; `tuxedo-drivers` gibi paketler için komut/ipucu gösterilir.
 
+## 3.3 Geri bildirim raporu
+
+Kullanıcılar destek durumunu bildirmek için:
+
+```bash
+sudo monsterctl report
+```
+
+veya **Sistem > Araçlar > Tanılama raporunu kopyala / Raporu kaydet…**
+düğmesini kullanabilir. Rapor; probe JSON, doctor JSON ve hardware profili
+özetini içerir; seri numarası, MAC adresi ve kullanıcı adı içermez. Çıktı
+`.github/ISSUE_TEMPLATE/model-destegi.md` şablonuna yapıştırılabilir.
+
 ## 4. Riskler
 
 - Açık `uniwill-laptop force=1` ve `tuxedo_keyboard` modülleri bazı yeni

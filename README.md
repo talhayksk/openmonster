@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.7.0-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.7.1-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -63,6 +63,20 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
 
 Ayrıntılı model/kasa tablosu, riskler ve doğrulama komutları:
 [`docs/uyumluluk.md`](docs/uyumluluk.md).
+
+### Model desteği geri bildirimi
+
+Clevo / yeni Tongfang vb. bir modelde denemek isterseniz tanılama raporunu
+paylaşmanız yeterli:
+
+- GUI: **Sistem > Araçlar > Tanılama raporunu kopyala** (veya **Raporu kaydet…**)
+- CLI: `sudo monsterctl report`
+
+Rapor; model/kasa DMI bilgisi, backend ve yetenek taraması (`probe`), `doctor`
+JSON’u ve kayıtlı donanım profilini içerir; **seri numarası, MAC adresi ve
+kullanıcı adı içermez**. GitHub’daki model/uyumluluk issue şablonuna
+yapıştırabilirsiniz:
+`.github/ISSUE_TEMPLATE/model-destegi.md`.
 - **Modlar / profiller (v2):** Modlar ekranındaki tek tıkla uygulanan kartlar:
   Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
   Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
@@ -181,7 +195,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.7.0-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.7.1-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -195,7 +209,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.7.0-1_amd64.deb
+sudo apt install ./openmonster_1.7.1-1_amd64.deb
 openmonster
 ```
 
@@ -209,7 +223,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.7.0-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.7.1-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -219,8 +233,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.7.0-portable-x86_64.tar.gz
-cd openmonster-1.7.0-portable
+tar -xzf openmonster-1.7.1-portable-x86_64.tar.gz
+cd openmonster-1.7.1-portable
 sudo ./install.sh
 openmonster
 ```
@@ -344,6 +358,7 @@ sudo monsterctl autoprofile              # servis olarak sürekli çalış
 ```bash
 sudo monsterctl status                # sabit rapor: sıcaklık, fan, batarya, PL
 sudo monsterctl probe --json           # salt-okunur donanım/yetenek taraması
+sudo monsterctl report                 # kopyalanabilir tanılama raporu
 monsterctl hardware status            # kayıtlı yetenek profili
 ./tests/test_probe.py                 # fixture tabanlı probe testleri
 sudo monsterctl fan <0-100> [--fan main|secondary|both]

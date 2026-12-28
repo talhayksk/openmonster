@@ -23,6 +23,7 @@
 #include <stdarg.h>
 #include <sys/file.h>
 #include <sys/utsname.h>
+#include <pwd.h>
 #include <linux/input.h>
 
 #define TUXEDO_IO_DEV          "/dev/tuxedo_io"
@@ -4344,6 +4345,15 @@ static int cmd_doctor(int argc, char **argv)
 	int tcc_active = system("systemctl is-active --quiet tccd.service") == 0;
 	int tcc_enabled = system("systemctl is-enabled --quiet tccd.service") == 0;
 	const char *home = getenv("HOME");
+	const char *pk_uid = getenv("PKEXEC_UID");
+	const char *sudo_user = getenv("SUDO_USER");
+	if (pk_uid && atoi(pk_uid) > 0) {
+		struct passwd *pw = getpwuid((uid_t)atoi(pk_uid));
+		if (pw && pw->pw_dir) home = pw->pw_dir;
+	} else if (sudo_user && *sudo_user) {
+		struct passwd *pw = getpwnam(sudo_user);
+		if (pw && pw->pw_dir) home = pw->pw_dir;
+	}
 	char user_tray[512] = "";
 	int user_tray_hidden = 0;
 	if (home) {
@@ -4377,7 +4387,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.7.0)\n");
+		printf("OpenMonster tanilama (v1.7.1)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -4452,6 +4462,41 @@ static int cmd_doctor(int argc, char **argv)
 		        hp.hwmon_uniwill ? "true" : "false", hp.mode_key ? "true" : "false");
 	}
 	return fails ? 1 : 0;
+}
+
+static int cmd_report(int argc, char **argv)
+{
+	(void)argc; (void)argv;
+	hw_probe_t p;
+	probe_collect(&p);
+	time_t now = time(NULL);
+	char ts[64] = "";
+	struct tm tmv;
+	localtime_r(&now, &tmv);
+	strftime(ts, sizeof(ts), "%Y-%m-%d %H:%M:%S", &tmv);
+	printf("OpenMonster Tanilama Raporu (v1.7.1)\n");
+	printf("Tarih: %s\n", ts);
+	printf("Gizlilik: seri numarasi, MAC adresi ve kullanici adi icermez.\n");
+	if (geteuid() != 0)
+		printf("UYARI: Root izni yok; ECRR/ACPI testleri sinirli olabilir. "
+		       "'sudo monsterctl report' kullanin.\n");
+	printf("\n== PROBE ==\n");
+	probe_print_json(&p);
+	printf("== DOCTOR ==\n");
+	char *dav[] = { (char *)"doctor", (char *)"--json", NULL };
+	(void)cmd_doctor(2, dav);
+	hw_caps_t c;
+	load_hardware_caps(&c);
+	printf("== HARDWARE PROFILI ==\n");
+	printf("backend=%s present=%d legacy=%d safe_mode=%d manual_override=%d "
+	       "kmod_uniwill=%d kmod_tuxedo_keyboard=%d kmod_tuxedo_io=%d\n",
+	       c.backend, c.present, c.legacy, c.safe_mode, c.manual_override,
+	       c.kmod_uniwill, c.kmod_tuxkb, c.kmod_tuxedo_io);
+	printf("fan_curve=%d fan_manual=%d fan_auto=%d charge_limit=%d "
+	       "charge_profile=%d rgb=%d mode_key=%d extras=0x%x\n",
+	       c.fan_curve, c.fan_manual, c.fan_auto, c.charge_limit,
+	       c.charge_profile, c.rgb, c.mode_key, c.extras_mask);
+	return 0;
 }
 
 static const struct {
@@ -5121,6 +5166,7 @@ static int helper_handle(char *line){
 	else if (strcmp(tok[0], "cleanup") == 0) rc = cmd_cleanup(n, tok);
 	else if (strcmp(tok[0], "doctor") == 0) rc = cmd_doctor(n, tok);
 	else if (strcmp(tok[0], "probe") == 0) rc = cmd_probe(n, tok);
+	else if (strcmp(tok[0], "report") == 0) rc = cmd_report(n, tok);
 	else if (strcmp(tok[0], "hardware") == 0) rc = cmd_hardware(n, tok);
 	else if (strcmp(tok[0], "tcc") == 0) rc = cmd_tcc(n, tok);
 	else fprintf(stderr, "bilinmeyen komut: %s\n", tok[0]);
@@ -5205,6 +5251,7 @@ static void usage_to(FILE *out)
 		"monster-ctl %s\n"
 		"  monsterctl status [--json]\n"
 		"  monsterctl probe [--json]         (salt-okunur donanim taramasi)\n"
+		"  monsterctl report                 (kopyalanabilir tanilama raporu)\n"
 		"  monsterctl hardware status        (yetenek profili)\n"
 		"  monsterctl doctor [--json]        (tanilama)\n"
 		"  monsterctl tui                    (terminal paneli)\n"
@@ -5229,7 +5276,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl webcam status | power on|off\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.7.0");
+		"v1.7.1");
 }
 
 static void usage(void)
@@ -5241,7 +5288,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.7.0\n");
+		printf("monster-ctl v1.7.1\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {
@@ -5268,6 +5315,7 @@ int main(int argc, char **argv)
 	}
 	if (strcmp(argv[1], "doctor") == 0)  return cmd_doctor(argc - 1, argv + 1);
 	if (strcmp(argv[1], "probe") == 0)   return cmd_probe(argc - 1, argv + 1);
+	if (strcmp(argv[1], "report") == 0)  return cmd_report(argc - 1, argv + 1);
 	if (strcmp(argv[1], "hardware") == 0) return cmd_hardware(argc - 1, argv + 1);
 	if (strcmp(argv[1], "tcc") == 0)     return cmd_tcc(argc - 1, argv + 1);
 	if (strcmp(argv[1], "extras") == 0)  return cmd_extras(argc - 1, argv + 1);

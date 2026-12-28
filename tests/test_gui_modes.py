@@ -768,6 +768,21 @@ class GuiModeTests(unittest.TestCase):
         self.assertIn("kmod_tuxedo_io=1", conf)
         self.assertIn("kmod_uniwill=0", conf)
 
+    def test_diagnostic_report_copy_to_clipboard(self):
+        app = self._make_app()
+        lines = ["OpenMonster Tanilama Raporu (v1.7.1)",
+                 "== PROBE ==", "{}", "== DOCTOR ==", "{}"]
+        def fake_send(args, title=None, cb=None):
+            if args and args[0] == "report" and cb:
+                cb(list(lines))
+        app.helper.send = fake_send
+        app.copy_diagnostic_report()
+        clipboard = QApplication.clipboard().text()
+        self.assertIn("OpenMonster Tanilama Raporu", clipboard)
+        self.assertIn("== PROBE ==", clipboard)
+        self.assertIn("panoya kopyalandı", app.toast_lbl.text())
+        app.close()
+
     def test_sidebar_order_shortcuts_and_tooltips(self):
         app = self._make_app()
         names = [b.text() for b in app.nav_group.buttons()]

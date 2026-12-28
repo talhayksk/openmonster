@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.7.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.7.1 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -44,7 +44,7 @@ from PyQt6.QtWidgets import (
     QScrollArea, QComboBox, QCheckBox, QSystemTrayIcon, QMenu, QDialog,
     QLineEdit, QFormLayout, QDialogButtonBox, QMessageBox, QTabWidget,
     QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView,
-    QAbstractItemView,
+    QAbstractItemView, QFileDialog,
 )
 
 try:
@@ -58,7 +58,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.7.0"
+APP_VERSION = "1.7.1"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -5370,6 +5370,49 @@ class Main(QMainWindow):
         finally:
             dlg.deleteLater()
 
+    def copy_diagnostic_report(self):
+        self._request_diagnostic_report(save=False)
+
+    def save_diagnostic_report(self):
+        self._request_diagnostic_report(save=True)
+
+    def _request_diagnostic_report(self, save=False):
+        if not self.helper.active:
+            self.helper.start_job()
+            self.toast("Rapor için root bağlantısı gerekli", ok=False)
+            self.log("Tanılama raporu: root bağlantısı bekleniyor.")
+            return
+        self.helper.send(
+            ["report"],
+            cb=lambda lines: self._finish_diagnostic_report(lines, save))
+
+    def _finish_diagnostic_report(self, lines, save=False):
+        text = "\n".join(str(x) for x in (lines or [])).strip()
+        if not text:
+            self.toast("Tanılama raporu alınamadı", ok=False)
+            return
+        if save:
+            path, _flt = QFileDialog.getSaveFileName(
+                self, "Tanılama raporunu kaydet",
+                os.path.join(os.path.expanduser("~"),
+                             "openmonster-tanilama.txt"),
+                "Metin dosyası (*.txt);;Tüm dosyalar (*)")
+            if not path:
+                return
+            try:
+                with open(path, "w", encoding="utf-8") as fh:
+                    fh.write(text + "\n")
+            except OSError as exc:
+                self.toast(f"Rapor kaydedilemedi: {exc}", ok=False)
+                return
+            self.log(f"Tanılama raporu kaydedildi: {path}")
+            self.toast("Tanılama raporu kaydedildi")
+        else:
+            QApplication.clipboard().setText(text)
+            self.log("Tanılama raporu panoya kopyalandı "
+                     "(seri numarası/MAC/kullanıcı adı içermez).")
+            self.toast("Tanılama raporu panoya kopyalandı")
+
     def _refresh_mode_ui(self):
         store = self.mode_store
         active = store.get("active", "auto")
@@ -7364,6 +7407,25 @@ class Main(QMainWindow):
         hwrow.addWidget(hwbtn)
         hwrow.addStretch()
         hl.addLayout(hwrow)
+        repr_row = QHBoxLayout()
+        repr_row.setSpacing(10)
+        self.report_copy_btn = QPushButton("Tanılama raporunu kopyala")
+        self.report_copy_btn.setObjectName("secondary")
+        self.report_copy_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.report_copy_btn.setToolTip(
+            "Model, backend, yetenekler ve doctor JSON özetini panoya kopyalar. "
+            "Seri numarası, MAC ve kullanıcı adı içermez.")
+        self.report_copy_btn.clicked.connect(self.copy_diagnostic_report)
+        repr_row.addWidget(self.report_copy_btn)
+        self.report_save_btn = QPushButton("Raporu kaydet…")
+        self.report_save_btn.setObjectName("ghost")
+        self.report_save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.report_save_btn.setToolTip(
+            "Tanılama raporunu bir metin dosyasına kaydet")
+        self.report_save_btn.clicked.connect(self.save_diagnostic_report)
+        repr_row.addWidget(self.report_save_btn)
+        repr_row.addStretch()
+        hl.addLayout(repr_row)
         tools_grid.addWidget(hwcard, 2, 0)
         self._init_section_tab(self.sys_tabs, sys_kinds, "last_sys_tab")
         return page
