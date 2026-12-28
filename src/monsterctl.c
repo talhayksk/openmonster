@@ -25,6 +25,14 @@
 #include <sys/utsname.h>
 #include <linux/input.h>
 
+#define TUXEDO_IO_DEV          "/dev/tuxedo_io"
+#define TIO_MAGIC              0xEC
+#define TIO_R_HWCHECK_CL       _IOR(TIO_MAGIC, 0x05, int32_t*)
+#define TIO_W_CL_FANSPEED      _IOW(TIO_MAGIC + 2, 0x10, int32_t*)
+#define TIO_W_CL_FANAUTO       _IOW(TIO_MAGIC + 2, 0x11, int32_t*)
+
+#define CHARGE_LIMIT_SYSFS     BAT_PATH "/charge_control_end_threshold"
+
 #define ACPI_CALL_PATH   "/proc/acpi/call"
 #define EC_METHOD_READ   "\\_SB.INOU.ECRR"
 #define EC_METHOD_WRITE  "\\_SB.INOU.ECRW"
@@ -111,10 +119,48 @@ static int write_sys(const char *path, const char *content)
 	return 0;
 }
 
+#define KBD_MAX_LEDS 12
+static int kbd_led_bases(char bases[][160], int max)
+{
+	static const char *known[] = {
+		KBD_LED_RGB, KBD_LED_UNIWILL,
+		"/sys/class/leds/uniwill:rgb:kbd_backlight",
+	};
+	int n = 0;
+	for (size_t i = 0; i < sizeof(known) / sizeof(known[0]) && n < max; i++) {
+		char p[256];
+		snprintf(p, sizeof(p), "%s/max_brightness", known[i]);
+		if (access(p, R_OK) == 0) snprintf(bases[n++], 160, "%s", known[i]);
+	}
+	DIR *d = opendir("/sys/class/leds");
+	if (d) {
+		struct dirent *de;
+		while ((de = readdir(d)) && n < max) {
+			if (strncmp(de->d_name, "rgb:kbd_backlight", 17) != 0) continue;
+			char base[160];
+			snprintf(base, sizeof(base), "/sys/class/leds/%s", de->d_name);
+			int dup = 0;
+			for (int i = 0; i < n; i++)
+				if (strcmp(bases[i], base) == 0) dup = 1;
+			if (dup) continue;
+			char p[256];
+			snprintf(p, sizeof(p), "%s/max_brightness", base);
+			if (access(p, R_OK) == 0) snprintf(bases[n++], 160, "%s", base);
+		}
+		closedir(d);
+	}
+	return n;
+}
+
 static const char *kbd_led_base(void)
 {
-	if (access(KBD_LED_RGB "/max_brightness", R_OK) == 0) return KBD_LED_RGB;
-	if (access(KBD_LED_UNIWILL "/max_brightness", R_OK) == 0) return KBD_LED_UNIWILL;
+	static char first[160];
+	char bases[KBD_MAX_LEDS][160];
+	int n = kbd_led_bases(bases, KBD_MAX_LEDS);
+	if (n > 0) {
+		snprintf(first, sizeof(first), "%s", bases[0]);
+		return first;
+	}
 	return KBD_LED_RGB;
 }
 
@@ -176,13 +222,15 @@ static int kbd_color_to_led(const char *base, int r, int g, int b)
  * geri yazabildigi icin iki arayuz senkron tutulur. */
 static int kbd_write_color(int r, int g, int b)
 {
-	const char *base = kbd_led_base();
-	const char *other = strcmp(base, KBD_LED_RGB) == 0 ?
-		KBD_LED_UNIWILL : KBD_LED_RGB;
-	int rc = kbd_color_to_led(base, r, g, b);
-	if (led_dev_exists(other))
-		(void)kbd_color_to_led(other, r, g, b);
-	return rc;
+	char bases[KBD_MAX_LEDS][160];
+	int n = kbd_led_bases(bases, KBD_MAX_LEDS);
+	if (n <= 0) return -1;
+	int rc = 0, ok = 0;
+	for (int i = 0; i < n; i++) {
+		if (kbd_color_to_led(bases[i], r, g, b) == 0) ok = 1;
+		else if (i == 0) rc = -1;
+	}
+	return ok ? rc : -1;
 }
 
 static int kbd_brightness_to_led(const char *base, int pct, int *out_bri, int *out_max)
@@ -204,13 +252,23 @@ static int kbd_brightness_to_led(const char *base, int pct, int *out_bri, int *o
  * Ikinci LED arayuzune de ayni parlakligi best-effort yazar. */
 static int kbd_write_brightness_pct(int pct, int *out_bri, int *out_max)
 {
-	const char *base = kbd_led_base();
-	const char *other = strcmp(base, KBD_LED_RGB) == 0 ?
-		KBD_LED_UNIWILL : KBD_LED_RGB;
-	int rc = kbd_brightness_to_led(base, pct, out_bri, out_max);
-	if (rc == 0 && led_dev_exists(other))
-		(void)kbd_brightness_to_led(other, pct, NULL, NULL);
-	return rc;
+	char bases[KBD_MAX_LEDS][160];
+	int n = kbd_led_bases(bases, KBD_MAX_LEDS);
+	if (n <= 0) return -1;
+	int rc = 0, ok = 0;
+	for (int i = 0; i < n; i++) {
+		int bri = 0, mx = 0;
+		if (kbd_brightness_to_led(bases[i], pct, &bri, &mx) == 0) {
+			if (!ok) {
+				if (out_bri) *out_bri = bri;
+				if (out_max) *out_max = mx;
+			}
+			ok = 1;
+		} else if (i == 0) {
+			rc = -1;
+		}
+	}
+	return ok ? rc : -1;
 }
 
 static int kbd_conf_write(int brightness, int r, int g, int b)
@@ -257,17 +315,65 @@ static int kbd_conf_update(int has_bri, int bri, int has_color, int r, int g, in
 static const char *uniwill_hwmon(void)
 {
 	static char dir[96];
-	if (dir[0]) return dir;
+	static int looked = 0;
+	if (looked) return dir;
+	looked = 1;
+	dir[0] = '\0';
 	for (int i = 0; i < 64; i++) {
 		char p[128], name[64];
 		snprintf(p, sizeof(p), HWMON_DIR "/hwmon%d/name", i);
 		if (read_sys(p, name, sizeof(name)) == 0 && strcmp(name, "uniwill") == 0) {
 			snprintf(dir, sizeof(dir), HWMON_DIR "/hwmon%d", i);
-			return dir;
+			break;
 		}
 	}
-	snprintf(dir, sizeof(dir), HWMON_DIR "/hwmon8"); // eski davranisa dus
 	return dir;
+}
+
+static float hwmon_temp_max_for(const char *name)
+{
+	for (int i = 0; i < 64; i++) {
+		char p[128], nm[64];
+		snprintf(p, sizeof(p), HWMON_DIR "/hwmon%d/name", i);
+		if (read_sys(p, nm, sizeof(nm)) != 0 || strcmp(nm, name) != 0) continue;
+		float best = -1;
+		for (int t = 1; t <= 16; t++) {
+			char tp[160], vb[32];
+			snprintf(tp, sizeof(tp), HWMON_DIR "/hwmon%d/temp%d_input", i, t);
+			if (read_sys(tp, vb, sizeof(vb)) != 0) continue;
+			float v = (float)atof(vb) / 1000.0f;
+			if (v > best) best = v;
+		}
+		if (best > 0) return best;
+	}
+	return -1;
+}
+
+static float cpu_temp_generic(void)
+{
+	static const char *names[] = { "coretemp", "k10temp", "zenpower", "cpu_thermal" };
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		float v = hwmon_temp_max_for(names[i]);
+		if (v > 0) return v;
+	}
+	return -1;
+}
+
+static float gpu_temp_generic(void)
+{
+	static const char *names[] = { "amdgpu", "nouveau" };
+	for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); i++) {
+		float v = hwmon_temp_max_for(names[i]);
+		if (v > 0) return v;
+	}
+	FILE *p = popen("nvidia-smi --query-gpu=temperature.gpu "
+	                "--format=csv,noheader,nounits 2>/dev/null", "r");
+	if (!p) return -1;
+	char buf[64] = "";
+	float v = -1;
+	if (fgets(buf, sizeof(buf), p) && atof(buf) > 0) v = (float)atof(buf);
+	pclose(p);
+	return v;
 }
 
 // acpi_call ile EC oku; basari: 0, val = EC degeri (0..255)
@@ -332,13 +438,14 @@ typedef struct {
 	char sys_vendor[128], product_name[128], board_name[128], bios_version[128];
 	char distro[128], kernel[128], arch[64];
 	int acpi_path, mod_acpi, mod_uniwill, mod_uniwill_wmi, mod_tuxkb;
-	int mod_clevo_wmi, mod_ite8291, mod_nvidia;
+	int mod_clevo_wmi, mod_ite8291, mod_nvidia, mod_tuxedo_io;
+	int dev_tuxedo_io, clevo_available;
 	int inou, ecrr_ok, ecrr_needs_root, uniwill_available;
 	unsigned int support5;
 	int hwmon_uniwill;
 	int led_rgb_zones, led_rgb_multi, led_uniwill_multi, led_brightness_only;
 	int rapl, cpu_governor, cpu_epp, cpu_cores, backlight, battery;
-	int charge_limit_ok, charge_limit_val, charge_profile;
+	int charge_limit_ok, charge_limit_sysfs, charge_limit_val, charge_profile;
 	int extras[5];
 	int mode_key, input_tux_kbd, input_unwill_hotkeys;
 	int v4l2, webcam_power;
@@ -347,7 +454,7 @@ typedef struct {
 typedef struct {
 	int present, legacy, safe_mode, manual_override;
 	char backend[32];
-	int kmod_uniwill, kmod_tuxkb;
+	int kmod_uniwill, kmod_tuxkb, kmod_tuxedo_io;
 	int fan_curve, fan_manual, fan_auto;
 	int charge_limit, charge_profile, rgb, mode_key;
 	unsigned int extras_mask;
@@ -376,6 +483,45 @@ static int p_read(const char *path, char *buf, size_t len)
 	char b[PROBE_MAX_PATH];
 	probe_path(path, b, sizeof(b));
 	return read_sys(b, buf, len);
+}
+
+static int tuxedo_clevo_detect(void)
+{
+	if (probe_root()[0]) {
+		char p[PROBE_MAX_PATH];
+		probe_path(TUXEDO_IO_DEV, p, sizeof(p));
+		return access(p, F_OK) == 0;
+	}
+	int fd = open(TUXEDO_IO_DEV, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return 0;
+	int32_t v = 0;
+	int rc = ioctl(fd, TIO_R_HWCHECK_CL, &v);
+	close(fd);
+	return rc == 0 && v != 0;
+}
+
+static int tuxedo_clevo_fan_set_pct(int pct)
+{
+	if (pct < 0) pct = 0;
+	if (pct > 100) pct = 100;
+	unsigned int sp = (unsigned int)(pct * 255 / 100);
+	if (pct > 0 && sp < 25 * 255 / 100) sp = 25 * 255 / 100;
+	int32_t arg = (int32_t)(sp | (sp << 8) | (sp << 16));
+	int fd = open(TUXEDO_IO_DEV, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	int rc = ioctl(fd, TIO_W_CL_FANSPEED, &arg);
+	close(fd);
+	return rc == 0 ? 0 : -1;
+}
+
+static int tuxedo_clevo_fan_auto(void)
+{
+	int32_t arg = 0;
+	int fd = open(TUXEDO_IO_DEV, O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return -1;
+	int rc = ioctl(fd, TIO_W_CL_FANAUTO, &arg);
+	close(fd);
+	return rc == 0 ? 0 : -1;
 }
 
 static int probe_ecrr(uint16_t addr, uint8_t *val)
@@ -458,7 +604,8 @@ static void probe_scan_leds(hw_probe_t *p)
 			p->led_rgb_zones++;
 			if (has_multi) p->led_rgb_multi++;
 			else if (has_bri) p->led_brightness_only = 1;
-		} else if (strcmp(de->d_name, "uniwill:multicolor:kbd_backlight") == 0) {
+		} else if (strcmp(de->d_name, "uniwill:multicolor:kbd_backlight") == 0 ||
+		           strcmp(de->d_name, "uniwill:rgb:kbd_backlight") == 0) {
 			if (has_multi) p->led_uniwill_multi = 1;
 			else if (has_bri) p->led_brightness_only = 1;
 		}
@@ -561,6 +708,8 @@ static void probe_collect(hw_probe_t *p)
 	p->mod_clevo_wmi = p_exists("/sys/module/clevo_wmi");
 	p->mod_ite8291 = p_exists("/sys/module/ite_8291");
 	p->mod_nvidia = p_exists("/sys/module/nvidia");
+	p->mod_tuxedo_io = p_exists("/sys/module/tuxedo_io");
+	p->dev_tuxedo_io = p_exists(TUXEDO_IO_DEV);
 	p->inou = p_exists("/sys/devices/platform/INOU0000:00") ||
 	           p_exists("/sys/bus/platform/devices/INOU0000:00");
 	if (p->acpi_path && p->inou) {
@@ -575,6 +724,8 @@ static void probe_collect(hw_probe_t *p)
 		}
 	}
 	p->uniwill_available = p->inou && p->acpi_path && p->ecrr_ok && !p->ecrr_needs_root;
+	p->clevo_available = !p->uniwill_available && p->dev_tuxedo_io &&
+	                     tuxedo_clevo_detect();
 	probe_scan_hwmon(p);
 	probe_scan_leds(p);
 	p->rapl = p_exists("/sys/class/powercap/intel-rapl:0");
@@ -583,7 +734,16 @@ static void probe_collect(hw_probe_t *p)
 	p->cpu_cores = p_exists(CPU_SYS_DIR "/cpu1/online");
 	p->backlight = probe_dir_count("/sys/class/backlight", "brightness") > 0;
 	p->battery = p_exists(BAT_PATH);
-	if (p->uniwill_available) {
+	char clbuf[32] = "";
+	if (p_read(BAT_PATH "/charge_control_end_threshold", clbuf, sizeof(clbuf)) == 0) {
+		int v = atoi(clbuf);
+		if (v >= 0 && v <= 100) {
+			p->charge_limit_ok = 1;
+			p->charge_limit_sysfs = 1;
+			p->charge_limit_val = v;
+		}
+	}
+	if (!p->charge_limit_ok && p->uniwill_available) {
 		uint8_t v = 0;
 		if (probe_ecrr(EC_CHARGE_CTRL, &v) == 0 && ((v & 0x7F) <= 100)) {
 			p->charge_limit_ok = 1;
@@ -630,6 +790,7 @@ static void load_hardware_caps(hw_caps_t *c)
 			else if (strcmp(line, "manual_override") == 0) c->manual_override = probe_bool_value(eq);
 			else if (strcmp(line, "kmod_uniwill") == 0) c->kmod_uniwill = probe_bool_value(eq);
 			else if (strcmp(line, "kmod_tuxedo_keyboard") == 0) c->kmod_tuxkb = probe_bool_value(eq);
+			else if (strcmp(line, "kmod_tuxedo_io") == 0) c->kmod_tuxedo_io = probe_bool_value(eq);
 			else if (strcmp(line, "cap_fan_curve") == 0) c->fan_curve = probe_bool_value(eq);
 			else if (strcmp(line, "cap_fan_manual") == 0) c->fan_manual = probe_bool_value(eq);
 			else if (strcmp(line, "cap_fan_auto") == 0) c->fan_auto = probe_bool_value(eq);
@@ -666,12 +827,21 @@ static void load_hardware_caps(hw_caps_t *c)
 		c->charge_limit = p.charge_limit_ok ? 1 : 0;
 		c->kmod_uniwill = 1;
 		c->kmod_tuxkb = 1;
+		c->kmod_tuxedo_io = 1;
+	} else if (p.clevo_available) {
+		snprintf(c->backend, sizeof(c->backend), "clevo");
+		c->safe_mode = 0;
+		c->fan_curve = c->fan_manual = c->fan_auto = 1;
+		c->charge_limit = p.charge_limit_ok ? 1 : 0;
+		c->kmod_tuxkb = 1;
+		c->kmod_tuxedo_io = 1;
 	}
 	c->charge_profile = p.charge_profile ? 1 : 0;
-	c->rgb = (p.led_rgb_multi || p.led_uniwill_multi) ? 1 : 0;
+	c->rgb = (p.led_rgb_multi || p.led_uniwill_multi || p.led_rgb_zones) ? 1 : 0;
 	c->mode_key = p.mode_key ? 1 : 0;
-	for (int i = 0; i < 5; i++)
-		if (p.extras[i]) c->extras_mask |= (1u << i);
+	if (p.uniwill_available)
+		for (int i = 0; i < 5; i++)
+			if (p.extras[i]) c->extras_mask |= (1u << i);
 }
 
 static int caps_extra_allowed(const hw_caps_t *c, const char *name)
@@ -703,10 +873,15 @@ static unsigned int pwm_sys(int fan)
 
 static float temp_sys(const char *name)
 {
-	char path[128], buf[32];
-	snprintf(path, sizeof(path), "%s/%s", uniwill_hwmon(), name);
-	if (read_sys(path, buf, sizeof(buf)) == 0)
-		return atof(buf) / 1000.0f;
+	const char *hw = uniwill_hwmon();
+	if (hw[0]) {
+		char path[160], buf[32];
+		snprintf(path, sizeof(path), "%s/%s", hw, name);
+		if (read_sys(path, buf, sizeof(buf)) == 0)
+			return atof(buf) / 1000.0f;
+	}
+	if (strcmp(name, "temp1_input") == 0) return cpu_temp_generic();
+	if (strcmp(name, "temp2_input") == 0) return gpu_temp_generic();
 	return -1.0f;
 }
 
@@ -970,12 +1145,26 @@ static int cmd_fan(int argc, char **argv)
 		return 2;
 	}
 
+	hw_caps_t hc;
+	load_hardware_caps(&hc);
+	int clevo = strcmp(hc.backend, "clevo") == 0;
+
 	if (strcmp(argv[1], "dump") == 0) {
+		if (clevo) {
+			printf("Clevo backend (/dev/tuxedo_io): EC universal fan tablosu yok.\n");
+			return 0;
+		}
 		fan_dump();
 		return 0;
 	}
 
 	if (strcmp(argv[1], "diag") == 0) {
+		if (clevo) {
+			printf("Clevo backend: /dev/tuxedo_io | fan hizi/otomatik ioctl destekli\n");
+			printf("  hwmon pwm1=%u pwm2=%u | Fan1=%.0f rpm Fan2=%.0f rpm\n",
+			       pwm_sys(1), pwm_sys(2), fan_rpm_sys(1), fan_rpm_sys(2));
+			return 0;
+		}
 		uint8_t v = 0, a = 0, b = 0;
 		printf("EC teshis:\n");
 		if (ec_read_raw(EC_MANUAL_FAN_CTRL, &v) == 0)
@@ -997,12 +1186,18 @@ static int cmd_fan(int argc, char **argv)
 		return 0;
 	}
 
-	hw_caps_t hc;
-	load_hardware_caps(&hc);
 	if (strcmp(argv[1], "factory") == 0) {
 		if (!hc.fan_curve && !hc.fan_manual && !hc.fan_auto) {
 			fprintf(stderr, "Fan kontrolu bu donanim profili icin kapali (guvenli mod).\n");
 			return 1;
+		}
+		if (clevo) {
+			if (tuxedo_clevo_fan_auto() != 0) {
+				fprintf(stderr, "Clevo fan otomatik modu yazilamadi\n");
+				return 1;
+			}
+			printf("Clevo fanlari OEM otomatik moda alindi.\n");
+			return 0;
 		}
 		// EC tablosu sifir + universal kapali = EC kendi iceriksel (BIOS) egrisi
 		uint8_t z96[96]; memset(z96, 0, sizeof(z96));
@@ -1021,6 +1216,14 @@ static int cmd_fan(int argc, char **argv)
 		if (!hc.fan_auto) {
 			fprintf(stderr, "Fan otomatik modu bu donanim profili icin kapali (guvenli mod).\n");
 			return 1;
+		}
+		if (clevo) {
+			if (tuxedo_clevo_fan_auto() != 0) {
+				fprintf(stderr, "Clevo fan otomatik modu yazilamadi\n");
+				return 1;
+			}
+			printf("Clevo fanlari OEM otomatik moda alindi.\n");
+			return 0;
 		}
 		if (fan_restore_backup() == 0) {
 			sleep(2);
@@ -1046,6 +1249,15 @@ static int cmd_fan(int argc, char **argv)
 	}
 	int write_cpu = !strcmp(which, "main") || !strcmp(which, "both");
 	int write_gpu = !strcmp(which, "secondary") || !strcmp(which, "both");
+
+	if (clevo) {
+		if (tuxedo_clevo_fan_set_pct(pct) != 0) {
+			fprintf(stderr, "Clevo fan hizi yazilamadi (/dev/tuxedo_io?)\n");
+			return 1;
+		}
+		printf("Fan -> %d%% (Clevo /dev/tuxedo_io)\n", pct);
+		return 0;
+	}
 
 	uint8_t speed = fan_speed_from_pct(pct);
 
@@ -1080,7 +1292,13 @@ static int cmd_battery(int argc, char **argv)
 		fprintf(stderr, "kullanim: monsterctl battery <10-100|off|status>\n");
 		return 2;
 	}
+	char clbuf[32] = "";
+	int has_sysfs = read_sys(CHARGE_LIMIT_SYSFS, clbuf, sizeof(clbuf)) == 0;
 	if (strcmp(argv[1], "status") == 0) {
+		if (has_sysfs) {
+			printf("Sarj limiti: %s%% (sysfs)\n", clbuf);
+			return 0;
+		}
 		uint8_t v = 0;
 		if (ec_read_raw(EC_CHARGE_CTRL, &v) == 0) {
 			if (v & 0x80) printf("Sarj limiti: %u%%, ULASILDI\n", v & 0x7F);
@@ -1096,6 +1314,11 @@ static int cmd_battery(int argc, char **argv)
 		return 1;
 	}
 	if (strcmp(argv[1], "off") == 0) {
+		if (has_sysfs) {
+			if (write_sys(CHARGE_LIMIT_SYSFS, "100") != 0) { fprintf(stderr, "Sarj limiti yazilamadi\n"); return 1; }
+			printf("Sarj limiti kapatildi (100%% dolacak).\n");
+			return 0;
+		}
 		ec_write_raw(EC_CHARGE_CTRL, 0x00);
 		printf("Sarj limiti kapatildi (100%% dolacak).\n");
 		return 0;
@@ -1104,6 +1327,13 @@ static int cmd_battery(int argc, char **argv)
 	if (pct < 10 || pct > 100) {
 		fprintf(stderr, "Limit 10-100 araliginda olmali.\n");
 		return 2;
+	}
+	if (has_sysfs) {
+		char v[16];
+		snprintf(v, sizeof(v), "%d", pct);
+		if (write_sys(CHARGE_LIMIT_SYSFS, v) != 0) { fprintf(stderr, "Sarj limiti yazilamadi\n"); return 1; }
+		printf("Sarj limiti: %d%% yapildi.\n", pct);
+		return 0;
 	}
 	if (pct == 100) { ec_write_raw(EC_CHARGE_CTRL, 0x00); printf("Limit kapatildi (100%%).\n"); return 0; }
 	ec_write_raw(EC_CHARGE_CTRL, (uint8_t)pct);
@@ -2236,11 +2466,9 @@ static void apply_kbd_config(const kbd_config_t *k)
 	if (k->has_color && kbd_write_color(k->r, k->g, k->b) != 0)
 		ok = 0;
 	if (k->has_brightness) {
-		int bri = maxb * k->brightness / 100;
+		int bri = maxb * k->brightness / 100, mx = maxb;
 		if (k->brightness > 0 && bri < 1) bri = 1;
-		char v[16];
-		snprintf(v, sizeof(v), "%d", bri);
-		if (led_write("brightness", v) != 0)
+		if (kbd_write_brightness_pct(k->brightness, &bri, &mx) != 0)
 			ok = 0;
 		else if (led_read("brightness", buf, sizeof(buf)) == 0 && atoi(buf) != bri)
 			ok = 0;
@@ -2372,6 +2600,21 @@ static int auto_curve_tick(const auto_profile_t *p, int *inited, int *last_targe
 	if (hottest >= FAN_SAFETY_TEMP && target < FAN_SAFETY_MIN_PCT)
 		target = FAN_SAFETY_MIN_PCT;
 	if (target == *last_target) return 0;
+
+	hw_caps_t hc;
+	load_hardware_caps(&hc);
+	if (strcmp(hc.backend, "clevo") == 0) {
+		if (tuxedo_clevo_fan_set_pct(target) != 0) {
+			fprintf(stderr, "autoprofile: Clevo fan egrisi yazilamadi (tuxedo_io?)\n");
+			return -1;
+		}
+		*inited = 1;
+		*last_target = target;
+		printf("autoprofile: CPU %.1fC GPU %.1fC -> fan %d%% (Clevo)\n",
+		       cpu, gpu, target);
+		fflush(stdout);
+		return 0;
+	}
 
 	uint8_t speed = fan_speed_from_pct(target);
 	int ok = 1;
@@ -2557,6 +2800,7 @@ static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
 	hw_caps_t hc;
 	load_hardware_caps(&hc);
 
+	int clevo_backend = strcmp(hc.backend, "clevo") == 0;
 	int fan_failed = 0;
 	if (strcmp(p->fan_mode, "curve") == 0 && p->curve_len > 0) {
 		*curve_inited = 0;
@@ -2574,6 +2818,13 @@ static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
 		if (!hc.fan_auto) {
 			fan_failed = 1;
 			apply_result_add(res, "fan otomatik modu bu donanim profili icin kapali");
+		} else if (clevo_backend) {
+			if (tuxedo_clevo_fan_auto() == 0) {
+				*fan_touched = 0;
+			} else {
+				fan_failed = 1;
+				apply_result_add(res, "Clevo fan otomatik modu yazilamadi");
+			}
 		} else if (access(TABLE_BACKUP_PATH, F_OK) == 0) {
 			if (fan_restore_backup() == 0) {
 				*fan_touched = 0;
@@ -2588,6 +2839,13 @@ static int auto_apply_profile(const auto_profile_t *p, int *curve_inited,
 		if (!hc.fan_manual) {
 			fan_failed = 1;
 			apply_result_add(res, "fan hizi bu donanim profili icin kapali");
+		} else if (clevo_backend) {
+			if (tuxedo_clevo_fan_set_pct(p->fan) == 0) {
+				*fan_touched = 1;
+			} else {
+				fan_failed = 1;
+				apply_result_add(res, "Clevo fan %d%% yazilamadi", p->fan);
+			}
 		} else if (fan_set_pct_direct(p->fan) == 0) {
 			*fan_touched = 1;
 		} else {
@@ -3461,7 +3719,7 @@ static int hardware_conf_line_valid(const char *line)
 	key[klen] = '\0';
 	static const char *keys[] = {
 		"backend", "safe_mode", "manual_override", "kmod_uniwill",
-		"kmod_tuxedo_keyboard", "cap_fan_curve", "cap_fan_manual",
+		"kmod_tuxedo_keyboard", "kmod_tuxedo_io", "cap_fan_curve", "cap_fan_manual",
 		"cap_fan_auto", "cap_charge_limit", "cap_charge_profile",
 		"cap_rgb", "cap_mode_key", "cap_extras"
 	};
@@ -3478,6 +3736,64 @@ static int hardware_conf_line_valid(const char *line)
 	return 1;
 }
 
+static int run_prog_wait(char *const argv[])
+{
+	pid_t pid = fork();
+	if (pid < 0) return -1;
+	if (pid == 0) {
+		int dn = open("/dev/null", O_WRONLY);
+		if (dn >= 0) {
+			dup2(dn, STDOUT_FILENO);
+			dup2(dn, STDERR_FILENO);
+			if (dn > 2) close(dn);
+		}
+		execvp(argv[0], argv);
+		_exit(127);
+	}
+	int st = 0;
+	while (waitpid(pid, &st, 0) < 0 && errno == EINTR) { }
+	return (WIFEXITED(st) && WEXITSTATUS(st) == 0) ? 0 : -1;
+}
+
+static int hardware_pkg_install(const char *pkg)
+{
+	if (strcmp(pkg, "v4l-utils") != 0 && strcmp(pkg, "acpi_call") != 0) {
+		fprintf(stderr, "izin verilmeyen paket: %s\n", pkg);
+		return 2;
+	}
+	int rc = -1;
+	if (access("/usr/bin/pacman", X_OK) == 0) {
+		const char *p = strcmp(pkg, "acpi_call") == 0 ? "acpi_call" : "v4l-utils";
+		char *av[] = { "pacman", "-S", "--noconfirm", "--needed", (char *)p, NULL };
+		rc = run_prog_wait(av);
+	} else if (access("/usr/bin/apt-get", X_OK) == 0) {
+		const char *p = strcmp(pkg, "acpi_call") == 0 ? "acpi-call-dkms" : "v4l-utils";
+		char *av[] = { "apt-get", "install", "-y", (char *)p, NULL };
+		rc = run_prog_wait(av);
+	} else if (access("/usr/bin/dnf", X_OK) == 0) {
+		const char *p = strcmp(pkg, "acpi_call") == 0 ? "akmod-acpi_call" : "v4l-utils";
+		char *av[] = { "dnf", "install", "-y", (char *)p, NULL };
+		rc = run_prog_wait(av);
+	} else if (access("/usr/bin/zypper", X_OK) == 0) {
+		const char *p = strcmp(pkg, "acpi_call") == 0 ? "acpi_call" : "v4l-utils";
+		char *av[] = { "zypper", "--non-interactive", "install", (char *)p, NULL };
+		rc = run_prog_wait(av);
+	} else {
+		fprintf(stderr, "Desteklenen paket yoneticisi bulunamadi (pacman/apt/dnf/zypper).\n");
+		return 1;
+	}
+	if (rc != 0) {
+		fprintf(stderr, "Paket kurulamadi: %s (depo/paket adini kontrol edin)\n", pkg);
+		return 1;
+	}
+	if (strcmp(pkg, "acpi_call") == 0) {
+		char *mv[] = { "modprobe", "acpi_call", NULL };
+		(void)run_prog_wait(mv);
+	}
+	printf("Paket kuruldu: %s\n", pkg);
+	return 0;
+}
+
 static int cmd_hardware(int argc, char **argv)
 {
 	if (argc < 2) {
@@ -3490,9 +3806,11 @@ static int cmd_hardware(int argc, char **argv)
 		printf("backend=%s present=%d legacy=%d safe_mode=%d manual_override=%d\n",
 		       c.backend, c.present, c.legacy, c.safe_mode, c.manual_override);
 		printf("fan_curve=%d fan_manual=%d fan_auto=%d charge_limit=%d "
-		       "charge_profile=%d rgb=%d mode_key=%d extras=0x%x\n",
+		       "charge_profile=%d rgb=%d mode_key=%d extras=0x%x "
+		       "kmod_uniwill=%d kmod_tuxedo_keyboard=%d kmod_tuxedo_io=%d\n",
 		       c.fan_curve, c.fan_manual, c.fan_auto, c.charge_limit,
-		       c.charge_profile, c.rgb, c.mode_key, c.extras_mask);
+		       c.charge_profile, c.rgb, c.mode_key, c.extras_mask,
+		       c.kmod_uniwill, c.kmod_tuxkb, c.kmod_tuxedo_io);
 		return 0;
 	}
 	if (strcmp(argv[1], "apply") == 0) {
@@ -3551,18 +3869,32 @@ static int cmd_hardware(int argc, char **argv)
 			if (pid == 0) { execlp("modprobe", "modprobe", "tuxedo_keyboard", (char *)NULL); _exit(127); }
 			if (pid > 0) { int st = 0; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {} }
 		}
+		if (c.kmod_tuxedo_io) {
+			pid_t pid = fork();
+			if (pid == 0) { execlp("modprobe", "modprobe", "tuxedo_io", (char *)NULL); _exit(127); }
+			if (pid > 0) { int st = 0; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {} }
+		}
 		printf("Donanim profili kaydedildi: %s (backend=%s, safe_mode=%d)\n",
 		       conf_path, c.backend, c.safe_mode);
 		return 0;
 	}
+	if (strcmp(argv[1], "pkg-install") == 0) {
+		if (argc < 3) {
+			fprintf(stderr, "kullanim: monsterctl hardware pkg-install <v4l-utils|acpi_call>\n");
+			return 2;
+		}
+		return hardware_pkg_install(argv[2]);
+	}
 	if (strcmp(argv[1], "modprobe") == 0) {
 		if (argc < 3) {
-			fprintf(stderr, "kullanim: monsterctl hardware modprobe <acpi_call|uniwill-laptop|tuxedo_keyboard>\n");
+			fprintf(stderr, "kullanim: monsterctl hardware modprobe <modul>\n");
 			return 2;
 		}
 		const char *mod = argv[2];
 		if (strcmp(mod, "acpi_call") != 0 && strcmp(mod, "uniwill-laptop") != 0 &&
-		    strcmp(mod, "tuxedo_keyboard") != 0) {
+		    strcmp(mod, "tuxedo_keyboard") != 0 && strcmp(mod, "tuxedo_io") != 0 &&
+		    strcmp(mod, "clevo_wmi") != 0 && strcmp(mod, "uniwill_wmi") != 0 &&
+		    strcmp(mod, "ite_8291") != 0) {
 			fprintf(stderr, "izin verilmeyen modul: %s\n", mod);
 			return 2;
 		}
@@ -3836,6 +4168,9 @@ static void probe_print_json(const hw_probe_t *p)
 	if (p->uniwill_available) {
 		if (p->hwmon_uniwill) fan_support = "yes";
 		else { fan_support = "partial"; fan_reason = "uniwill hwmon bulunamadi"; }
+	} else if (p->clevo_available) {
+		fan_support = "yes";
+		fan_reason = "Clevo /dev/tuxedo_io";
 	} else if (!p->inou) {
 		fan_reason = "INOU0000 bulunamadi (Uniwill EC degil)";
 	} else if (!p->acpi_path) {
@@ -3847,8 +4182,7 @@ static void probe_print_json(const hw_probe_t *p)
 	}
 	const char *rgb_support = "no", *rgb_mode = "none", *rgb_reason = NULL;
 	if (p->led_rgb_zones > 1) {
-		rgb_support = "partial"; rgb_mode = "multi_zone";
-		rgb_reason = "cok bolgeli RGB; ilk bolge destekleniyor";
+		rgb_support = "yes"; rgb_mode = "multi_zone";
 	} else if (p->led_rgb_multi || p->led_uniwill_multi) {
 		rgb_support = "yes"; rgb_mode = "single_zone";
 	} else if (p->led_brightness_only) {
@@ -3884,22 +4218,28 @@ static void probe_print_json(const hw_probe_t *p)
 	else if (!p->acpi_path) json_escape_str(stdout, "acpi_call yok");
 	else if (p->ecrr_needs_root) json_escape_str(stdout, "ECRR testi icin root gerekli");
 	else json_escape_str(stdout, "ECRR okuma testi basarisiz");
-	fprintf(stdout, "},\"clevo\":{\"driver_detected\":%s,\"available\":false,"
-	        "\"reason\":", p->mod_clevo_wmi ? "true" : "false");
-	json_escape_str(stdout, "Clevo backend bu surumde desteklenmiyor");
+	fprintf(stdout, "},\"clevo\":{\"driver_detected\":%s,\"available\":%s,"
+	        "\"reason\":", p->mod_clevo_wmi ? "true" : "false",
+	        p->clevo_available ? "true" : "false");
+	if (p->clevo_available) fputs("null", stdout);
+	else if (p->uniwill_available) json_escape_str(stdout, "Uniwill backend tercih edildi");
+	else if (!p->dev_tuxedo_io) json_escape_str(stdout, "tuxedo_io aygiti yok (/dev/tuxedo_io)");
+	else json_escape_str(stdout, "Clevo donanimi algilanmadi");
 	fputs("},\"ecmg_tongfang\":{\"available\":false,\"reason\":", stdout);
 	json_escape_str(stdout, "ECMG/Tongfang backend bu surumde desteklenmiyor");
 	fputs("}},\"features\":{\"fan\":{\"support\":", stdout);
 	json_escape_str(stdout, fan_support);
 	fprintf(stdout, ",\"write_safe\":%s,\"hwmon\":%s,\"reason\":",
-	        p->uniwill_available ? "true" : "false", p->hwmon_uniwill ? "true" : "false");
+	        (p->uniwill_available || p->clevo_available) ? "true" : "false",
+	        p->hwmon_uniwill ? "true" : "false");
 	if (fan_reason) json_escape_str(stdout, fan_reason); else fputs("null", stdout);
 	fputs("},\"charge_limit\":{\"support\":", stdout);
 	json_escape_str(stdout, p->charge_limit_ok ? "yes" : "no");
-	fprintf(stdout, ",\"write_safe\":%s,\"value\":%d,\"reason\":",
-	        p->charge_limit_ok ? "true" : "false", p->charge_limit_val);
+	fprintf(stdout, ",\"write_safe\":%s,\"value\":%d,\"source\":\"%s\",\"reason\":",
+	        p->charge_limit_ok ? "true" : "false", p->charge_limit_val,
+	        p->charge_limit_sysfs ? "sysfs" : "ec");
 	if (p->charge_limit_ok) fputs("null", stdout);
-	else json_escape_str(stdout, p->uniwill_available ? "EC 0x07B9 okunamadi" : "Uniwill EC yok");
+	else json_escape_str(stdout, p->uniwill_available ? "EC 0x07B9 okunamadi" : "standart sarj limiti yok");
 	fputs("},\"charge_profile\":{\"support\":", stdout);
 	json_escape_str(stdout, p->charge_profile ? "yes" : "no");
 	fprintf(stdout, ",\"write_safe\":%s},\"keyboard_rgb\":{\"support\":",
@@ -3907,7 +4247,8 @@ static void probe_print_json(const hw_probe_t *p)
 	json_escape_str(stdout, rgb_support);
 	fputs(",\"mode\":", stdout); json_escape_str(stdout, rgb_mode);
 	fprintf(stdout, ",\"zones\":%d,\"write_safe\":%s,\"reason\":",
-	        p->led_rgb_zones, (p->led_rgb_multi || p->led_uniwill_multi) ? "true" : "false");
+	        p->led_rgb_zones,
+	        (p->led_rgb_multi || p->led_uniwill_multi) ? "true" : "false");
 	if (rgb_reason) json_escape_str(stdout, rgb_reason); else fputs("null", stdout);
 	fputs("},\"mode_key\":{\"support\":", stdout);
 	json_escape_str(stdout, p->mode_key ? "yes" : "no");
@@ -3941,6 +4282,7 @@ static void probe_print_json(const hw_probe_t *p)
 		{ "acpi_call", p->acpi_path || p->mod_acpi, "module", "Fan/batarya EC erisimi icin gerekli" },
 		{ "uniwill-laptop", p->mod_uniwill, "module", "Uniwill sensör/ekstra sysfs icin gerekli" },
 		{ "tuxedo_keyboard", p->mod_tuxkb, "module", "Klavye RGB ve bazi modellerde mod tusu icin gerekli" },
+		{ "tuxedo_io", p->mod_tuxedo_io, "module", "Clevo fan kontrolu icin gerekli" },
 		{ "v4l2-ctl", p->v4l2, "binary", "Webcam goruntu ayarlari icin (v4l-utils)" },
 		{ "nvidia", p->mod_nvidia, "module", "NVIDIA sicaklik/yuk izleme icin istege bagli" },
 	};
@@ -4035,7 +4377,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.6.0)\n");
+		printf("OpenMonster tanilama (v1.7.0)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -4887,7 +5229,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl webcam status | power on|off\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.6.0");
+		"v1.7.0");
 }
 
 static void usage(void)
@@ -4899,7 +5241,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.6.0\n");
+		printf("monster-ctl v1.7.0\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

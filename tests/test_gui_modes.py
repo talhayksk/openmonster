@@ -738,6 +738,36 @@ class GuiModeTests(unittest.TestCase):
         self.assertIn("cap_fan_curve=0", conf)
         app.close()
 
+    def test_hardware_plan_clevo_backend_with_confirmation(self):
+        rep = self._probe_report(False)
+        rep["dmi"]["product_name"] = "ABRA A7 V13.2"
+        rep["backends"]["clevo"] = {"driver_detected": True, "available": True}
+        rep["features"]["fan"] = {"support": "yes", "write_safe": True,
+                                 "reason": "Clevo /dev/tuxedo_io"}
+        rep["features"]["charge_limit"] = {"support": "yes",
+                                           "write_safe": True, "source": "sysfs"}
+        rep["features"]["extras"] = {k: False for k in
+                                     ("fn_lock", "super_key", "touchpad_toggle",
+                                      "usb_powershare", "ac_auto_boot")}
+        models = m.load_compat_models()
+        entry = m.match_compat_model(rep, models)
+        self.assertEqual(entry["id"], "monster-abra-a7-v13.2")
+        plan_safe = m.build_hardware_plan(rep, entry, {})
+        self.assertEqual(plan_safe["mode"], "safe")
+        plan = m.build_hardware_plan(rep, entry, {
+            "ec_family": "clevo", "confirm_ec": True, "chassis": "NH77DCQ"})
+        self.assertEqual(plan["mode"], "experimental")
+        self.assertEqual(plan["backend"], "clevo")
+        self.assertTrue(plan["kmod_tuxedo_io"])
+        self.assertFalse(plan["kmod_uniwill"])
+        self.assertTrue(plan["caps"]["fan_curve"])
+        self.assertTrue(plan["caps"]["charge_limit"])
+        self.assertFalse(any(plan["caps"]["extras"].values()))
+        conf = m.hardware_conf_text(plan)
+        self.assertIn("backend=clevo", conf)
+        self.assertIn("kmod_tuxedo_io=1", conf)
+        self.assertIn("kmod_uniwill=0", conf)
+
     def test_sidebar_order_shortcuts_and_tooltips(self):
         app = self._make_app()
         names = [b.text() for b in app.nav_group.buttons()]

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.6.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.7.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -58,7 +58,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.6.0"
+APP_VERSION = "1.7.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -100,6 +100,7 @@ CHARGE_PROFILE_PATH = ("/sys/devices/platform/tuxedo_keyboard/"
 KBD_LED_DIRS = (
     "/sys/class/leds/rgb:kbd_backlight",
     "/sys/class/leds/uniwill:multicolor:kbd_backlight",
+    "/sys/class/leds/uniwill:rgb:kbd_backlight",
 )
 CPUFREQ_DIR = "/sys/devices/system/cpu/cpufreq"
 CPU_SYS_DIR = "/sys/devices/system/cpu"
@@ -931,7 +932,11 @@ def build_hardware_plan(report, model_entry=None, user=None):
     backends = report.get("backends") or {}
     features = report.get("features") or {}
     uw = backends.get("uniwill") or {}
-    uniwill_ok = bool(uw.get("available"))
+    clv = backends.get("clevo") or {}
+    uw_ok = bool(uw.get("available"))
+    clevo_ok = bool(clv.get("available"))
+    detected_backend = ("uniwill" if uw_ok else
+                        ("clevo" if clevo_ok else "unknown"))
     verified = bool(model_entry and model_entry.get("verified"))
     model_backend = (model_entry or {}).get("backend") or "unknown"
     avoid_tux = bool((model_entry or {}).get("avoid_tuxedo_keyboard"))
@@ -939,52 +944,60 @@ def build_hardware_plan(report, model_entry=None, user=None):
     safe_req = bool(user.get("safe_mode", False))
     confirm_ec = bool(user.get("confirm_ec", False))
 
+    if choice in ("auto", ""):
+        if detected_backend != "unknown":
+            desired = detected_backend
+        elif model_backend in ("uniwill", "clevo"):
+            desired = model_backend
+        else:
+            desired = "generic"
+    elif choice in ("uniwill", "clevo"):
+        desired = choice
+    else:
+        desired = "generic"
+    avail = {"uniwill": uw_ok, "clevo": clevo_ok}
+    desired_avail = bool(avail.get(desired, False))
+
     fan_f = features.get("fan") or {}
     fan_support = fan_f.get("support", "no")
     charge_f = features.get("charge_limit") or {}
     charge_ok = charge_f.get("support") == "yes"
-    charge_profile = (features.get("charge_profile") or {}).get("support") == "yes"
+    charge_profile_ok = (features.get("charge_profile") or {}).get("support") == "yes"
     rgb_f = features.get("keyboard_rgb") or {}
     rgb_support = rgb_f.get("support", "no")
     mode_key_ok = (features.get("mode_key") or {}).get("support") == "yes"
     extras_raw = features.get("extras") or {}
 
-    manual_needed = not (verified and model_backend == "uniwill" and uniwill_ok)
+    manual_needed = not (verified and model_backend in ("uniwill", "clevo")
+                         and model_backend == desired and desired_avail)
 
     ec_allowed = False
     manual_override = False
     if not safe_req:
-        if uniwill_ok and verified and not confirm_ec:
+        if (verified and desired in ("uniwill", "clevo")
+                and desired == model_backend and desired_avail):
             ec_allowed = True
-        elif confirm_ec and choice == "uniwill":
+        elif confirm_ec and desired in ("uniwill", "clevo"):
             ec_allowed = True
-            manual_override = not verified or not uniwill_ok
-        elif confirm_ec and uniwill_ok and choice in ("auto", ""):
-            ec_allowed = True
-            manual_override = not verified
-        elif confirm_ec and uniwill_ok and model_backend == "uniwill":
-            ec_allowed = True
-            manual_override = True
+            manual_override = not (verified and desired == model_backend
+                                   and desired_avail)
 
     allow_ec_writes = ec_allowed and not safe_req
-    caps_fan = allow_ec_writes and (fan_support in ("yes", "partial") or manual_override)
+    caps_fan = allow_ec_writes and (
+        fan_support in ("yes", "partial") or manual_override)
     caps_charge_limit = allow_ec_writes and (charge_ok or manual_override)
-    caps_charge_profile = bool(charge_profile) and not safe_req and (ec_allowed or verified)
+    caps_charge_profile = (bool(charge_profile_ok) and not safe_req
+                           and (ec_allowed or verified))
     caps_rgb = rgb_support == "yes"
-    caps_mode_key = mode_key_ok and not safe_req
+    caps_mode_key = mode_key_ok and not avoid_tux
     caps_extras = {}
     for key in modelib.EXTRA_KEYS:
         caps_extras[key] = bool(allow_ec_writes and extras_raw.get(key))
-    if manual_override and allow_ec_writes:
-        # Kullanici manuel onay verdi: sysfs yoksa bile yazim denenebilir.
-        for key in modelib.EXTRA_KEYS:
-            if extras_raw.get(key):
-                caps_extras[key] = True
 
-    kmod_uniwill = allow_ec_writes
+    backend_kind = desired if allow_ec_writes else "generic"
+    kmod_uniwill = bool(allow_ec_writes and backend_kind == "uniwill")
+    kmod_tuxedo_io = bool(allow_ec_writes and backend_kind == "clevo")
     kmod_tuxkb = bool((caps_rgb or caps_mode_key) and not avoid_tux)
-    if not allow_ec_writes and not caps_rgb and not caps_mode_key:
-        kmod_tuxkb = False
 
     warnings = []
     for note in (model_entry or {}).get("notes") or []:
@@ -993,18 +1006,29 @@ def build_hardware_plan(report, model_entry=None, user=None):
         warnings.append("Bu model uyumluluk veritabaninda yok; yetenekler canli taramaya gore belirlendi.")
     elif not verified:
         warnings.append("Bu model dogrulanmis olarak isaretli degil; EC ozellikleri icin onay gerekir.")
-    if not uniwill_ok:
-        warnings.append("Uniwill EC arayuzu algilanmadi; fan/batarya/ekstralar guvenli modda kapali.")
     if safe_req:
         warnings.append("Guvenli mod secildi: yalnizca genel ozellikler etkin.")
+    elif not allow_ec_writes:
+        warnings.append("EC yazimlari kapali; yalnizca genel ozellikler etkin.")
+    if backend_kind == "clevo":
+        warnings.append("Clevo backend (deneysel): fan /dev/tuxedo_io, batarya standart charge_control_end_threshold, RGB sysfs.")
+    if backend_kind == "uniwill":
+        if not uw_ok:
+            warnings.append("Uniwill EC arayuzu algilanmadi; yazimlar basarisiz olabilir.")
     if manual_override and allow_ec_writes:
         warnings.append("Manuel EC onayi verildi (deneysel); risk kullanicida.")
     if avoid_tux:
         warnings.append("Bu modelde tuxedo_keyboard yuklenmedi (bilinen mod tusu/EC cakismasi).")
     if rgb_support == "partial":
-        warnings.append("Klavye RGB kismen algilandi: " + str(rgb_f.get("reason") or "tek bolge destekleniyor") + ".")
+        warnings.append("Klavye RGB kismen algilandi: " + str(rgb_f.get("reason") or "sinirli destek") + ".")
+    wanted_deps = {"v4l2-ctl"}
+    if desired == "uniwill":
+        wanted_deps.update(("acpi_call", "uniwill-laptop", "tuxedo_keyboard"))
+    elif desired == "clevo":
+        wanted_deps.update(("tuxedo_io", "tuxedo_keyboard"))
     missing = [str(d.get("name")) for d in (report.get("dependencies") or [])
-               if isinstance(d, dict) and not d.get("present")]
+               if isinstance(d, dict) and not d.get("present")
+               and str(d.get("name")) in wanted_deps]
     if missing:
         warnings.append("Eksik bagimliliklar: " + ", ".join(missing))
 
@@ -1015,13 +1039,12 @@ def build_hardware_plan(report, model_entry=None, user=None):
     else:
         mode = "safe"
 
-    backend = "uniwill" if allow_ec_writes else "generic"
     chassis = str(user.get("chassis") or (model_entry or {}).get("chassis") or "").strip()
     return {
         "schema": 1,
         "mode": mode,
-        "backend": backend,
-        "detected_backend": "uniwill" if uniwill_ok else model_backend,
+        "backend": backend_kind,
+        "detected_backend": detected_backend,
         "model_id": (model_entry or {}).get("id"),
         "product_name": (report.get("dmi") or {}).get("product_name", ""),
         "chassis": chassis,
@@ -1029,8 +1052,9 @@ def build_hardware_plan(report, model_entry=None, user=None):
         "manual_needed": manual_needed,
         "manual_override": bool(manual_override),
         "safe_mode": mode == "safe",
-        "kmod_uniwill": bool(kmod_uniwill),
-        "kmod_tuxedo_keyboard": bool(kmod_tuxkb),
+        "kmod_uniwill": kmod_uniwill,
+        "kmod_tuxedo_keyboard": kmod_tuxkb,
+        "kmod_tuxedo_io": kmod_tuxedo_io,
         "caps": {
             "fan_curve": caps_fan,
             "fan_manual": caps_fan,
@@ -1062,6 +1086,7 @@ def hardware_conf_text(plan):
         f"manual_override={1 if plan.get('manual_override') else 0}",
         f"kmod_uniwill={1 if plan.get('kmod_uniwill') else 0}",
         f"kmod_tuxedo_keyboard={1 if plan.get('kmod_tuxedo_keyboard') else 0}",
+        f"kmod_tuxedo_io={1 if plan.get('kmod_tuxedo_io') else 0}",
         f"cap_fan_curve={1 if caps.get('fan_curve') else 0}",
         f"cap_fan_manual={1 if caps.get('fan_manual') else 0}",
         f"cap_fan_auto={1 if caps.get('fan_auto') else 0}",
@@ -1076,8 +1101,20 @@ def hardware_conf_text(plan):
 
 # ---------- klavye RGB (dogrudan sysfs; udev ile video grubu yazabilir) ----------
 def kbd_led_dirs():
-    return [d for d in KBD_LED_DIRS
-            if os.path.exists(os.path.join(d, "brightness"))]
+    out = []
+    for d in KBD_LED_DIRS:
+        if os.path.exists(os.path.join(d, "brightness")):
+            out.append(d)
+    try:
+        for name in sorted(os.listdir("/sys/class/leds")):
+            if not name.startswith("rgb:kbd_backlight"):
+                continue
+            d = os.path.join("/sys/class/leds", name)
+            if d not in out and os.path.exists(os.path.join(d, "brightness")):
+                out.append(d)
+    except OSError:
+        pass
+    return out
 
 
 def kbd_led_dir():
@@ -3664,6 +3701,12 @@ class SetupWizardDialog(QDialog):
         rows.append(("Uniwill EC (INOU0000 + ECRR)",
                      "✅" if uw.get("available") else "❌",
                      "ECRR okundu" if uw.get("available") else uw_reason))
+        clv = backs.get("clevo") or {}
+        rows.append(("Clevo EC (/dev/tuxedo_io)",
+                     "✅" if clv.get("available") else
+                     ("⚠️" if clv.get("driver_detected") else "❌"),
+                     "tuxedo_io hazir" if clv.get("available")
+                     else str(clv.get("reason") or "-")))
         fan = feats.get("fan") or {}
         fan_detail = fan.get("reason") or ("hwmon uniwill" if fan.get("hwmon") else "hazır")
         rows.append(("Fan kontrolü",
@@ -3725,7 +3768,8 @@ class SetupWizardDialog(QDialog):
             self.deps_lbl.setText("Tüm isteğe bağlı bağımlılıklar mevcut.")
             return
         lines = ["Eksik bağımlılıklar:"]
-        mods = ("acpi_call", "uniwill-laptop", "tuxedo_keyboard")
+        mods = ("acpi_call", "uniwill-laptop", "tuxedo_keyboard",
+                "tuxedo_io", "clevo_wmi", "uniwill_wmi")
         for dep in missing:
             name = str(dep.get("name", "?"))
             hint = str(dep.get("hint", ""))
@@ -3736,10 +3780,23 @@ class SetupWizardDialog(QDialog):
                 btn.setCursor(Qt.CursorShape.PointingHandCursor)
                 btn.clicked.connect(lambda _=False, m=name: self._load_module(m))
                 self.deps_btn_row.addWidget(btn)
+                if name == "acpi_call":
+                    pbtn = QPushButton("acpi_call paketini kur")
+                    pbtn.setObjectName("secondary")
+                    pbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+                    pbtn.clicked.connect(
+                        lambda _=False: self._install_package("acpi_call"))
+                    self.deps_btn_row.addWidget(pbtn)
+                elif name in ("uniwill-laptop", "tuxedo_keyboard", "tuxedo_io"):
+                    lines.append("  (tuxedo-drivers paketi gerekir; TUXEDO deposu/AUR)")
             elif name == "v4l2-ctl":
-                lines.append(
-                    "• v4l2-ctl yok — v4l-utils paketini kurun "
-                    "(ör. Arch: sudo pacman -S v4l-utils).")
+                lines.append("• v4l2-ctl yok — v4l-utils paketi gerekli.")
+                pbtn = QPushButton("v4l-utils paketini kur")
+                pbtn.setObjectName("secondary")
+                pbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+                pbtn.clicked.connect(
+                    lambda _=False: self._install_package("v4l-utils"))
+                self.deps_btn_row.addWidget(pbtn)
             else:
                 lines.append(f"• {name} yok — {hint}")
         self.deps_btn_row.addStretch()
@@ -3761,6 +3818,36 @@ class SetupWizardDialog(QDialog):
         self.app.log(f"{mod}: " + ("yüklendi, yeniden taranıyor" if ok
                                    else "yüklenemedi"))
         QTimer.singleShot(50, self.start_scan)
+
+    def _install_package(self, pkg):
+        if not self.app.helper.active:
+            self.app.helper.start_job()
+            self.deps_lbl.setText(
+                "Root bağlantısı bekleniyor… Onaydan sonra paketi tekrar kurun.")
+            return
+        label = "v4l-utils" if pkg == "v4l-utils" else "acpi_call"
+        if not ask_confirm(
+                self, "Paket kur",
+                f"'{label}' paketi sistem paket yöneticisiyle kurulacak "
+                "(mevcut depolardan; AUR/üçüncü taraf depo eklenmez). "
+                "Devam edilsin mi?", "Kur", "Vazgeç"):
+            return
+        self.app.log(f"Paket kuruluyor: {label}")
+        self.deps_lbl.setText(f"Paket kuruluyor: {label}…")
+        self.app.helper.send(
+            ["hardware", "pkg-install", pkg],
+            cb=lambda lines: self._on_package_installed(pkg, lines))
+
+    def _on_package_installed(self, pkg, lines):
+        ok = any("Paket kuruldu" in str(l) for l in (lines or []))
+        self.app.log(f"Paket {pkg}: " + ("kuruldu, yeniden taranıyor" if ok
+                                         else "kurulamadı"))
+        if ok:
+            QTimer.singleShot(50, self.start_scan)
+        else:
+            self.deps_lbl.setText(
+                f"Paket kurulamadı: {pkg}. Paket adını/depoyu kontrol edip "
+                "elle kurun, ardından Yeniden Tara'ya basın.")
 
     # ---- manuel bilgi ----
     def _populate_manual(self):
@@ -3790,19 +3877,24 @@ class SetupWizardDialog(QDialog):
 
     def _update_manual_warn(self, *_):
         data = self.report or {}
-        uw = (data.get("backends") or {}).get("uniwill") or {}
+        backs = data.get("backends") or {}
+        uw = backs.get("uniwill") or {}
+        clv = backs.get("clevo") or {}
+        uw_ok = bool(uw.get("available"))
+        clv_ok = bool(clv.get("available"))
         choice = self.ec_combo.currentData()
         if self.manual_ec_cb.isChecked():
-            if choice in ("clevo", "ecmg_tongfang", "unknown") or (
-                    choice == "auto" and not uw.get("available")):
+            if choice in ("ecmg_tongfang", "unknown") or (
+                    choice == "auto" and not (uw_ok or clv_ok)):
                 self.manual_warn.setText(
-                    "Seçilen backend için EC yazımı bu sürümde desteklenmiyor; "
-                    "güvenli mod uygulanacak. Yalnızca Uniwill (INOU0000) "
-                    "seçimiyle deneysel EC yazımı etkinleşebilir.")
-            elif not uw.get("available"):
+                    "Seçilen backend bu sürümde desteklenmiyor veya "
+                    "algılanamadı; güvenli mod uygulanacak. Desteklenen "
+                    "backend'ler: Uniwill (INOU0000) ve Clevo (tuxedo_io).")
+            elif (choice == "uniwill" and not uw_ok) or (
+                    choice == "clevo" and not clv_ok):
                 self.manual_warn.setText(
-                    "Uniwill EC taraması başarısız olsa da manuel onayla "
-                    "denenecek. Emin değilseniz bu seçeneği kapatın.")
+                    "Seçilen backend canlı taramada doğrulanamadı; manuel "
+                    "onayla deneysel yazım denenecek. Emin değilseniz kapatın.")
             elif not (self.model_entry and self.model_entry.get("verified")):
                 self.manual_warn.setText(
                     "Model doğrulanmamış: fan/batarya/ekstra yazımları "
@@ -3855,6 +3947,7 @@ class SetupWizardDialog(QDialog):
             row("Fiziksel mod tuşu", caps.get("mode_key")),
             f"<tr><td>Ekstralar</td><td>{'✅ ' + ', '.join(ex_on) if ex_on else '❌ Kapalı'}</td></tr>",
             f"<tr><td>Modüller</td><td>uniwill-laptop={'yüklenecek' if plan.get('kmod_uniwill') else 'hayır'}, "
+            f"tuxedo_io={'yüklenecek' if plan.get('kmod_tuxedo_io') else 'hayır'}, "
             f"tuxedo_keyboard={'yüklenecek' if plan.get('kmod_tuxedo_keyboard') else 'hayır'}</td></tr>",
             "</table>",
         ]

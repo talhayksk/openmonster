@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.6.0
+Version:        1.7.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -94,6 +94,16 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.7.0-1
+- Add Clevo backend via /dev/tuxedo_io ioctls (fan manual/auto/curve)
+  and standard charge_control_end_threshold battery limit; generic
+  hwmon/nvidia-smi temperature fallback; multi-zone ITE8291 RGB
+  (rgb:kbd_backlight* all zones); improved model compatibility notes.
+- Add opt-in package installation helper for v4l-utils and acpi_call
+  from configured distro repositories; no AUR/third-party repos.
+- Update docs/uyumluluk.md and README supported/partial/unsupported
+  Monster model matrix.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.6.0-1
 - Add read-only hardware probe (`monsterctl probe --json`), compatibility
   model database and `doctor` compatibility report.

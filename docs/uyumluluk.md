@@ -15,6 +15,9 @@ nesilleri kullanır. OpenMonster'ın EC'ye dayalı özellikleri şu yapıya bağ
 | `uniwill-laptop` (`force=1`) | `uniwill` hwmon, `INOU0000:00/*` ekstraları | Fan RPM/EC sensör/ekstralar yok |
 | Uniwill EC register haritası | `0x0751`, `0x07B9`, `0x1804/0x1809`, `0x0F00..` | Yanlış/etkisiz yazım riski |
 | `rgb:kbd_backlight` veya `uniwill:multicolor:kbd_backlight` | Klavye RGB | RGB yok |
+| `/dev/tuxedo_io` + `clevo_wmi` | Clevo backend: fan (ioctl) + batarya limiti | Clevo modellerinde fan/şarj yok |
+| `BAT0/charge_control_end_threshold` | Standart batarya şarj limiti (Clevo/generic) | Şarj limiti yok |
+| `rgb:kbd_backlight*` (çok bölgeli) | ITE 8291 dört bölge RGB (tüm bölgelere aynı renk) | RGB yok |
 | `Uniwill WMI hotkeys` (`KEY_F14`) veya `TUXEDO Keyboard` (`KEY_F6`) | Fiziksel mod tuşu | Tuş mod döngüsü yapmaz |
 | `/sys/class/powercap/intel-rapl:0` | PL1/PL2/PL4 | AMD / RAPL yoksa güç limitleri yok |
 
@@ -34,8 +37,10 @@ kernel arayüzleri varsa birçok modelde çalışır.
 | Tulpar T5 V19.2 / V18.1 | GK5MR0V / GK5CN6Z | 🟡 Kısmi / riskli | Eski Tongfang nesli; EC yazımları güvenilmez |
 | Tulpar T5 V21.4 / V21.5 | GM5MG0Y / GM5MG0O | 🟡 Kısmi / riskli | ECMG penceresi, ITE8291 bölgeli RGB, `tuxedo_keyboard` çakışması |
 | Tulpar T7 V20.x / T6 | Yeni Tongfang | ❓ Doğrulanmadı | Yeni EC; güvenli mod önerilir |
-| Abra A7 V13.2 | Clevo NH77DCQ | ❌ EC özellikleri yok | Genel CPU/RAPL/ekran/webcam olabilir |
-| Huma H4 (eski) / Semruk | Clevo (çoğunlukla) | ❌ EC özellikleri yok | İş istasyonu/DTR kasaları; genel özellikler denenebilir |
+| Abra A7 V13.2 | Clevo NH77DCQ | 🟡 Deneysel Clevo | `/dev/tuxedo_io` fan + standart şarj limiti + RGB (onayla) |
+| Huma H4 (eski) / Semruk | Clevo (çoğunlukla) | 🟡/❌ Deneysel Clevo | `tuxedo_io` varsa fan/şarj limiti; yoksa yalnızca genel |
+| Abra A5 V17.3 | GM5TG0O | 🟡 Kısmi | `tuxedo_keyboard`+`clevo_wmi`; RGB + deneysel Clevo backend |
+| Tulpar T5 V21.4 / V21.5 | GM5MG0Y / GM5MG0O | 🟡 Kısmi | Genel + ITE 8291 çok bölgeli RGB; fan/batarya yok; V21.4'te `tuxedo_keyboard` çakışması |
 | Huma H4/H5 yeni revizyonlar | Belirsiz | ❓ | Tarama sonucu belirleyicidir |
 | AMD modeller (varsa) | — | ❌/🟡 | `intel-rapl` yok; PL1/PL2/PL4 çalışmaz |
 
@@ -66,6 +71,23 @@ sudo sh -c 'echo "\_SB.INOU.ECRR 0x0742" > /proc/acpi/call; cat /proc/acpi/call'
 
 OpenMonster 1.6+ ilk açılışta bu kontrolleri `monsterctl probe --json` ile
 otomatik yapar ve gerekirse kullanıcıdan kasa/EC bilgisi ister.
+
+## 3.1 Backend'ler (v1.7)
+
+- **Uniwill:** `INOU0000` + `ECRR/ECRW`, `uniwill-laptop` hwmon/ekstralar, EC fan/batarya.
+- **Clevo (deneysel):** `/dev/tuxedo_io` ioctl (`W_CL_FANSPEED`/`W_CL_FANAUTO`)
+  ile fan, `BAT0/charge_control_end_threshold` ile şarj limiti, `rgb:kbd_backlight`
+  ile RGB. Onay kutusu olmadan etkinleşmez; model doğrulanmamışsa deneysel etiketlenir.
+- **Çok bölgeli RGB:** ITE 8291 `rgb:kbd_backlight` + `_1.._3` cihazlarının tümüne
+  aynı renk/parlaklık yazılır; udev kuralı `rgb:kbd_backlight*` kapsar.
+- **Genel:** CPU governor/EPP/max freq/cores, Intel RAPL, backlight, webcam,
+  disk/batarya izleme, temizlik, güncelleme. Backend algılanmasa da bunlar çalışır.
+
+## 3.2 Paket kurulumu
+
+Sihirbazda eksik `v4l-utils` veya `acpi_call` için kullanıcı onayıyla paket
+yöneticisi (pacman/apt/dnf/zypper) kullanılabilir. AUR veya üçüncü taraf depo
+otomatik eklenmez; `tuxedo-drivers` gibi paketler için komut/ipucu gösterilir.
 
 ## 4. Riskler
 

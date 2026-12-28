@@ -28,7 +28,7 @@ def make_root(base):
                      ("bios_version", "N.1.07MON02")):
         write(base / "sys/class/dmi/id" / key, val + "\n")
     for mod in ("acpi_call", "uniwill_laptop", "uniwill_wmi",
-                "tuxedo_keyboard", "nvidia"):
+                "tuxedo_keyboard", "tuxedo_io", "nvidia"):
         (base / "sys/module" / mod).mkdir(parents=True, exist_ok=True)
     write(base / "proc/acpi/call", "0x20\n")
     inou = base / "sys/devices/platform/INOU0000:00"
@@ -139,44 +139,63 @@ class ProbeTests(unittest.TestCase):
         self.assertTrue(deps["acpi_call"]["present"])
         self.assertTrue(deps["uniwill-laptop"]["present"])
         self.assertTrue(deps["tuxedo_keyboard"]["present"])
+        self.assertTrue(deps["tuxedo_io"]["present"])
         self.assertTrue(deps["v4l2-ctl"]["present"])
         self.assertTrue(deps["nvidia"]["present"])
         self.assertEqual(data["questions"], [])
 
-    def test_clevo_no_inou_asks_backend_and_disables_ec(self):
+    def test_clevo_backend_available_via_tuxedo_io(self):
         root = make_root(self.base)
         shutil.rmtree(root / "sys/devices/platform/INOU0000:00")
         (root / "sys/module/clevo_wmi").mkdir(parents=True, exist_ok=True)
+        write(root / "dev/tuxedo_io", "fixture\n")
+        write(root /
+              "sys/class/power_supply/BAT0/charge_control_end_threshold", "80\n")
         write(root / "sys/class/dmi/id/product_name", "ABRA A7 V13.2\n")
         shutil.rmtree(root / "sys/class/input")
         data = run_probe(root)
         self.assertFalse(data["backends"]["uniwill"]["available"])
         self.assertEqual(data["backends"]["uniwill"]["ecrr_test"], "skipped")
         self.assertTrue(data["backends"]["clevo"]["driver_detected"])
-        self.assertFalse(data["backends"]["clevo"]["available"])
+        self.assertTrue(data["backends"]["clevo"]["available"])
         feat = data["features"]
-        self.assertEqual(feat["fan"]["support"], "no")
-        self.assertFalse(feat["fan"]["write_safe"])
-        self.assertEqual(feat["charge_limit"]["support"], "no")
-        self.assertFalse(feat["charge_limit"]["write_safe"])
+        self.assertEqual(feat["fan"]["support"], "yes")
+        self.assertTrue(feat["fan"]["write_safe"])
+        self.assertEqual(feat["charge_limit"]["support"], "yes")
+        self.assertEqual(feat["charge_limit"]["value"], 80)
+        self.assertEqual(feat["charge_limit"]["source"], "sysfs")
         self.assertFalse(any(feat["extras"].values()))
-        # Genel ozellikler hala gorunur.
         self.assertEqual(feat["rapl"]["support"], "yes")
         self.assertEqual(feat["display_brightness"]["support"], "yes")
         self.assertEqual(feat["mode_key"]["support"], "no")
         qids = [q["id"] for q in data["questions"]]
         self.assertIn("backend", qids)
 
-    def test_multi_zone_rgb_is_partial(self):
+    def test_clevo_without_tuxedo_io_is_safe_only(self):
+        root = make_root(self.base)
+        shutil.rmtree(root / "sys/devices/platform/INOU0000:00")
+        (root / "sys/module/clevo_wmi").mkdir(parents=True, exist_ok=True)
+        (root / "dev/tuxedo_io").unlink(missing_ok=True)
+        shutil.rmtree(root / "sys/class/input")
+        data = run_probe(root)
+        self.assertFalse(data["backends"]["clevo"]["available"])
+        feat = data["features"]
+        self.assertEqual(feat["fan"]["support"], "no")
+        self.assertFalse(feat["fan"]["write_safe"])
+        self.assertEqual(feat["charge_limit"]["support"], "no")
+        self.assertFalse(feat["charge_limit"]["write_safe"])
+
+    def test_multi_zone_rgb_supported(self):
         root = make_root(self.base)
         zone1 = root / "sys/class/leds/rgb:kbd_backlight_1"
         write(zone1 / "brightness", "4\n")
         write(zone1 / "multi_intensity", "0 255 0\n")
         data = run_probe(root)
         rgb = data["features"]["keyboard_rgb"]
-        self.assertEqual(rgb["support"], "partial")
+        self.assertEqual(rgb["support"], "yes")
         self.assertEqual(rgb["mode"], "multi_zone")
         self.assertEqual(rgb["zones"], 2)
+        self.assertTrue(rgb["write_safe"])
 
     def test_missing_dependencies_and_old_model_question(self):
         root = make_root(self.base)
@@ -206,6 +225,7 @@ class ProbeTests(unittest.TestCase):
             [str(BIN), "hardware", "status"], env=env).decode()
         self.assertIn("present=0", st)
         self.assertIn("backend=generic", st)
+        self.assertIn("kmod_tuxedo_io=0", st)
         text = ("backend=uniwill\nsafe_mode=0\nmanual_override=1\n"
                 "kmod_uniwill=0\nkmod_tuxedo_keyboard=0\n"
                 "cap_fan_curve=1\ncap_fan_manual=1\ncap_fan_auto=1\n"
@@ -229,6 +249,11 @@ class ProbeTests(unittest.TestCase):
                            capture_output=True, text=True)
         self.assertNotEqual(r.returncode, 0)
         self.assertNotIn("kotu_anahtar", conf.read_text())
+        # Izin verilmeyen paket adi reddedilmeli (paket yoneticisi cagrilmaz).
+        r = subprocess.run([str(BIN), "hardware", "pkg-install", "kotu-paket"],
+                           env=env, capture_output=True, text=True)
+        self.assertNotEqual(r.returncode, 0)
+        self.assertIn("izin verilmeyen paket", r.stderr)
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.6.0-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.7.0-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -48,6 +48,21 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   `/etc/openmonster/hardware.conf` içinde saklanır; sistem yeniden taranabilir.
   Desteklenen/çalışmayan modeller için `docs/uyumluluk.md` ve
   `/usr/share/openmonster/compat.json` kullanılır.
+  Eksik `v4l-utils` / `acpi_call` paketleri sihirbazdan **onay verilerek**
+  mevcut dağıtım depolarından kurulabilir (AUR/üçüncü taraf depo eklenmez).
+
+### Monster model uyumluluğu
+
+| Kategori | Modeller / kasa | Destek |
+|---|---|---|
+| ✅ **Tam destek (test edildi)** | Abra A5 V19.3 (`GM5AGFO`, Uniwill `INOU0000`) | Modlar, fan, batarya, ekstralar, RGB, fiziksel mod tuşu, izleme |
+| 🟡 **Deneysel / kısmi** | Clevo tabanlı modeller (`Abra A7 V13.2` NH77DCQ, `Huma H4 V1.1` P640, `/dev/tuxedo_io` algılanan diğer Clevo’lar) | Genel özellikler + `/dev/tuxedo_io` fan (manuel/otomatik/eğri) + standart `charge_control_end_threshold` + RGB; onay gerekir |
+| 🟡 **Deneysel / kısmi** | Abra A5 V17.3 (`GM5TG0O`), yeni Tongfang `GM5MG0Y/GM5MG0O` (Tulpar T5 V21.4/V21.5) | Genel özellikler + çok bölgeli ITE RGB (sysfs) + uygun modellerde mod tuşu; fan/batarya/ekstralar kapalı |
+| ❌ **EC özellikleri desteklenmiyor** | `INOU0000`/Clevo `tuxedo_io` algılanmayan eski Tongfang’lar (Abra A5 V15.5/V13.4, Tulpar T5 V19.2 vb.) | Yalnızca genel özellikler; fan/batarya/ekstralar güvenli modda kapalı (model notları `compat.json` içinde) |
+| ℹ️ **Tüm modellerde genel** | Monster dizüstüler (Intel) | CPU governor/EPP, Intel RAPL PL1/PL2/PL4, ekran parlaklığı, webcam, disk/batarya izleme, temizlik, güncelleme, Modlar arayüzü, TUI/CLI |
+
+Ayrıntılı model/kasa tablosu, riskler ve doğrulama komutları:
+[`docs/uyumluluk.md`](docs/uyumluluk.md).
 - **Modlar / profiller (v2):** Modlar ekranındaki tek tıkla uygulanan kartlar:
   Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
   Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
@@ -166,7 +181,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.6.0-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.7.0-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -180,7 +195,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.6.0-1_amd64.deb
+sudo apt install ./openmonster_1.7.0-1_amd64.deb
 openmonster
 ```
 
@@ -194,7 +209,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.6.0-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.7.0-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -204,8 +219,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.6.0-portable-x86_64.tar.gz
-cd openmonster-1.6.0-portable
+tar -xzf openmonster-1.7.0-portable-x86_64.tar.gz
+cd openmonster-1.7.0-portable
 sudo ./install.sh
 openmonster
 ```
@@ -399,6 +414,11 @@ monsterctl helper                     # GUI root yardımcısı (doğrudan kullan
   donanımda fan/batarya/ekstra/RGB yazımları güvenli modda kapalı kalır; servis
   yalnızca genel CPU/RAPL/ekran/webcam ayarlarını uygular. Ayrıntı:
   `docs/uyumluluk.md`, `monsterctl probe --json`, `monsterctl hardware status`.
+- **Clevo backend (deneysel):** `/dev/tuxedo_io` üzerinden fan hızı/otomatik
+  fan (`W_CL_FANSPEED`, `W_CL_FANAUTO`), `BAT0/charge_control_end_threshold`
+  ile batarya limiti; Clevo modelleri onay sonrası kullanılabilir.
+- **Çok bölgeli RGB:** `rgb:kbd_backlight*` (ITE 8291 dört bölge) LED’lerinin
+  tümüne renk/parlaklık uygulanır.
 
 ## Paket üretme
 

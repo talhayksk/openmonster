@@ -25,11 +25,11 @@
         "product_name": "ABRA A5 V17.3"
       },
       "chassis": "GM5TG0O (Tongfang)",
-      "backend": "clevo_wmi",
+      "backend": "clevo",
       "verified": false,
       "notes": [
-        "Klavye RGB rgb:kbd_backlight uzerinden calisir; sürücü zinciri tuxedo_keyboard + clevo_wmi.",
-        "Uniwill ECRR/ECRW, INOU0000 ekstralari ve doğrudan EC fan/batarya kontrolü beklenmez."
+        "Tongfang GM5TG0O; tuxedo_keyboard + clevo_wmi. Klavye RGB rgb:kbd_backlight uzerinden calisir.",
+        "Clevo backend (deneysel) /dev/tuxedo_io fan + standart sarj limiti sunabilir; onayla test edin."
       ],
       "sources": [
         "https://github.com/salihogz/tongfang-kbd-rgb"
@@ -45,8 +45,8 @@
       "backend": "tongfang_legacy",
       "verified": false,
       "notes": [
-        "INOU0000 yok; batarya sarj limiti yok; fan tusu WMI olayi gondermiyor.",
-        "Genel CPU/RAPL/ekran/webcam özellikleri denenebilir; EC fan/batarya yazimlari kullanilmamali."
+        "INOU0000 yok; batarya sarj limiti ve WMI mod tusu yok.",
+        "Genel CPU/RAPL/ekran/webcam ozellikleri calisir; fan/batarya/ekstralar guvenli modda kapali kalir."
       ],
       "sources": [
         "https://github.com/snowysenpai/ai-slop/blob/main/MONSTER.md"
@@ -62,8 +62,8 @@
       "backend": "tongfang_legacy",
       "verified": false,
       "notes": [
-        "Eski EC'de dogrudan fan hizi yazimi fani %100 boost moduna kilitleyebilir.",
-        "OpenMonster fan yazimlari bu modelde risklidir; salt okunur/güvenli mod önerilir."
+        "Eski Tongfang EC; dogrudan fan yazimi fani %100'e kilitleyebilir.",
+        "OpenMonster bu modelde EC fan yazimini otomatik algilamazsa guvenli modda kalir."
       ],
       "sources": [
         "https://github.com/ziyapasaa/monster-fan"
@@ -79,7 +79,7 @@
       "backend": "tongfang_legacy",
       "verified": false,
       "notes": [
-        "Eski Tongfang nesli; genel özellikler çalisabilir, Uniwill EC arayüzü varsayilmamali."
+        "Eski Tongfang nesli; genel ozellikler calisir. Clevo/Uniwill backend algilanmazsa EC yazimlari kapali kalir."
       ],
       "sources": [
         "https://winraid.level1techs.com/t/guide-howto-unlock-a-tongfang-chassis-bios/33133?page=37"
@@ -111,8 +111,9 @@
       "backend": "ecmg_tongfang",
       "verified": false,
       "notes": [
-        "ECMG penceresi ve farkli EC duzeni; fanlar EC kontrolunde, manuel fan duty etkisiz.",
-        "Klavye RGB ITE 8291 dort bolgeli; tuxedo_keyboard yuklenmesi firmware mod tusu/LED ile catisabilir."
+        "ECMG penceresi (GM5MG0Y); fanlar EC kontrolunde, manuel fan duty etkisiz.",
+        "Klavye RGB ITE 8291 dort bolgeli (rgb:kbd_backlight*); tuxedo_keyboard firmware mod tusu/LED ile catisabildigi icin otomatik yuklenmez.",
+        "Genel ozellikler + cok bolgeli RGB (sysfs) kullanilabilir; fan/batarya/ekstralar kapali."
       ],
       "sources": [
         "https://github.com/justbasicfacts/monster-center"
@@ -129,8 +130,8 @@
       "backend": "ecmg_tongfang",
       "verified": false,
       "notes": [
-        "Yeni Tongfang nesli; fiziksel tus Super+Alt+F6 olarak gelir, RGB OpenRGB/ITE olabilir.",
-        "Uniwill ekstralari ve manuel EC fan kontrolü beklenmez."
+        "Yeni Tongfang nesli (GM5MG0O); fiziksel tus Meta/Super+Alt+F6 olarak gelir.",
+        "Cok bolgeli ITE RGB ve genel ozellikler desteklenir; fan/batarya/ekstralar backend algilanmazsa kapali."
       ],
       "sources": [
         "https://github.com/beng1z/monster-linux-toolkit/blob/main/docs/monster-linux-guide.md"
@@ -146,7 +147,7 @@
       "backend": "ecmg_tongfang",
       "verified": false,
       "notes": [
-        "17 inç yeni Tongfang nesli; doğrulanmadi, güvenli mod önerilir."
+        "17 inc yeni Tongfang nesli (GM7PG0R); genel ozellikler + RGB; fan/batarya icin backend dogrulanmadi."
       ],
       "sources": [
         "https://forum.sorinelectronics.com/?action=recent"
@@ -162,7 +163,8 @@
       "backend": "clevo",
       "verified": false,
       "notes": [
-        "Clevo tabanli; INOU0000/Uniwill EC arayuzu yok. Yalnizca genel özellikler denenebilir."
+        "Clevo NH77DCQ; Clevo backend (/dev/tuxedo_io) deneysel olarak fan ve standart sarj limiti sunabilir.",
+        "Genel CPU/RAPL/ekran/webcam her durumda calisir; onay vermezseniz guvenli modda kalir."
       ],
       "sources": [
         "https://techolay.net/sosyal/konu/monster-abra-a7-v13-2-ile-yasanan-olumsuz-deneyimler.168543"
@@ -178,7 +180,8 @@
       "backend": "clevo",
       "verified": false,
       "notes": [
-        "Clevo tabanli is bilgisayari; Uniwill EC/fan/batarya destegi beklenmez."
+        "Clevo P640 tabanli is bilgisayari; Clevo backend deneysel, RGB/klavye modeli modele gore degisir.",
+        "Onay vermezseniz guvenli mod: yalnizca genel ozellikler."
       ],
       "sources": [
         "https://badcaps.net/forum/document-software-archive/schematics-and-boardviews/3745573-monster-huma-h4-v1-1-6-71-p640-ho2a-i-need-a-boardvi%CC%87ew"
