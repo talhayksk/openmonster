@@ -10,9 +10,12 @@ Requires=systemd-modules-load.service
 
 [Service]
 Type=simple
-# Fan RPM/duty icin uniwill-laptop hwmon'u, EC erisimi icin acpi_call'i yukle.
-# Modul yoksa servis yine calisir (CPU/ekran/webcam ayarlari uygulanir).
-ExecStartPre=/bin/sh -c 'modprobe -a acpi_call uniwill-laptop tuxedo_keyboard 2>/dev/null || true'
+# acpi_call salt-okunur EC taramasi ve fan/batarya erisimi icin gerekli.
+ExecStartPre=/bin/sh -c 'modprobe acpi_call 2>/dev/null || true'
+# uniwill-laptop / tuxedo_keyboard yalnizca onayli profil veya eski kurulum
+# varsa yuklenir. Ilk kurulumda (hardware.conf yok, autoprofile.conf yok)
+# guvenli mod: EC yazimlari ve TUXEDO modulu yuklenmez.
+ExecStartPre=/bin/sh -c 'if [ -f /etc/openmonster/hardware.conf ]; then grep -qx "kmod_uniwill=1" /etc/openmonster/hardware.conf && modprobe uniwill-laptop 2>/dev/null; grep -qx "kmod_tuxedo_keyboard=1" /etc/openmonster/hardware.conf && modprobe tuxedo_keyboard 2>/dev/null; elif [ -f /etc/openmonster/autoprofile.conf ]; then modprobe -a uniwill-laptop tuxedo_keyboard 2>/dev/null; fi; true'
 # acpi_call hazir olana kadar kisa sure bekle; yoksa CPU/ekran ayarlari yine uygulanir.
 ExecStartPre=/bin/sh -c 'i=0; while [ ! -e /proc/acpi/call ] && [ $i -lt 30 ]; do i=$((i+1)); sleep 1; done; exit 0'
 ExecStart=/usr/bin/monsterctl autoprofile --interval 3

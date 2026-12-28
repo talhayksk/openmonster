@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.5.1
+Version:        1.6.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -92,6 +92,20 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.6.0-1
+- Add read-only hardware probe (`monsterctl probe --json`), compatibility
+  model database and `doctor` compatibility report.
+- Add first-run hardware scan wizard (SetupWizardDialog): automatically
+  detects Uniwill EC/INOU0000, hwmon, LEDs, RAPL, input devices and
+  dependencies; asks for chassis/EC family and explicit risk consent when
+  unverified; defaults to safe mode; writes per-user hardware.json and
+  root hardware.conf capability profile.
+- Gate fan/battery/extras/RGB writes in helper and service with
+  capability flags; defer uniwill-laptop/tuxedo_keyboard module loading
+  until an approved profile exists (legacy upgrades preserved).
+- Add compatibility documentation (docs/uyumluluk.md) and optional module
+  loading helpers.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.5.1-1
 - Enable the physical performance/mode key (Uniwill WMI KEY_F14,
   TUXEDO KEY_F6) to cycle through the modes shown on the Modlar screen

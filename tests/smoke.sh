@@ -14,7 +14,7 @@ python3 -m py_compile gui/monstergui.py gui/modes.py
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.5\.1'
+echo "$ver" | grep -q 'v1\.6\.0'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true
@@ -72,7 +72,9 @@ for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
              "_rebuild_mode_shortcuts", "_page_modes",
              "_layout_mode_cards", "_show_monitor_mode_menu",
              "_open_modes_page", "_mode_key_toggled",
-             "_suppress_tcc_shortcut",
+             "_suppress_tcc_shortcut", "build_hardware_plan",
+             "hardware_conf_text", "match_compat_model",
+             "SetupWizardDialog",
              "ModeEditorDialog",
              "_restore_ui_from_last_settings",
              "reset_fan", "reset_kbd", "reset_battery",
@@ -85,9 +87,14 @@ PY
 echo "==> mod v2 testleri"
 python3 tests/test_modes.py >/dev/null 2>&1
 ./tests/test_modes.sh >/dev/null
+echo "==> donanim tarama / yetenek testleri"
+python3 tests/test_probe.py >/dev/null 2>&1
 
 echo "==> paketleme dosyalari"
 test -f gui/modes.py
+test -f docs/uyumluluk.md
+test -f etc/openmonster-compat.json
+python3 -c 'import json; d=json.load(open("etc/openmonster-compat.json")); assert d["schema"]==1 and d["models"]'
 test -f etc/70-openmonster-kbd.rules
 test -f etc/50-openmonster-sleep
 test -f etc/kbd.conf

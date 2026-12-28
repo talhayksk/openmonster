@@ -1,0 +1,214 @@
+{
+  "schema": 1,
+  "models": [
+    {
+      "id": "monster-abra-a5-v19.3",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "ABRA A5 V19.3"
+      },
+      "chassis": "GM5AGFO (Tongfang/Uniwill)",
+      "backend": "uniwill",
+      "verified": true,
+      "notes": [
+        "OpenMonster geliştirme ve test platformu.",
+        "INOU0000 + ECRR/ECRW, uniwill hwmon, rgb:kbd_backlight ve TUXEDO Keyboard mevcut."
+      ],
+      "sources": [
+        "https://support.monsternotebook.com/tr/product/abra-a5-v193-156-oyun-bilgisayari"
+      ]
+    },
+    {
+      "id": "monster-abra-a5-v17.3",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "ABRA A5 V17.3"
+      },
+      "chassis": "GM5TG0O (Tongfang)",
+      "backend": "clevo_wmi",
+      "verified": false,
+      "notes": [
+        "Klavye RGB rgb:kbd_backlight uzerinden calisir; sürücü zinciri tuxedo_keyboard + clevo_wmi.",
+        "Uniwill ECRR/ECRW, INOU0000 ekstralari ve doğrudan EC fan/batarya kontrolü beklenmez."
+      ],
+      "sources": [
+        "https://github.com/salihogz/tongfang-kbd-rgb"
+      ]
+    },
+    {
+      "id": "monster-abra-a5-v15.5",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "ABRA A5 V15.5"
+      },
+      "chassis": "GK5MP5V (Tongfang)",
+      "backend": "tongfang_legacy",
+      "verified": false,
+      "notes": [
+        "INOU0000 yok; batarya sarj limiti yok; fan tusu WMI olayi gondermiyor.",
+        "Genel CPU/RAPL/ekran/webcam özellikleri denenebilir; EC fan/batarya yazimlari kullanilmamali."
+      ],
+      "sources": [
+        "https://github.com/snowysenpai/ai-slop/blob/main/MONSTER.md"
+      ]
+    },
+    {
+      "id": "monster-abra-a5-v13.4",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "ABRA A5 V13.4"
+      },
+      "chassis": "Tongfang/Uniwill (eski nesil)",
+      "backend": "tongfang_legacy",
+      "verified": false,
+      "notes": [
+        "Eski EC'de dogrudan fan hizi yazimi fani %100 boost moduna kilitleyebilir.",
+        "OpenMonster fan yazimlari bu modelde risklidir; salt okunur/güvenli mod önerilir."
+      ],
+      "sources": [
+        "https://github.com/ziyapasaa/monster-fan"
+      ]
+    },
+    {
+      "id": "monster-tulpar-t5-v19.2",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "TULPAR T5 V19.2"
+      },
+      "chassis": "GK5MR0V (Tongfang)",
+      "backend": "tongfang_legacy",
+      "verified": false,
+      "notes": [
+        "Eski Tongfang nesli; genel özellikler çalisabilir, Uniwill EC arayüzü varsayilmamali."
+      ],
+      "sources": [
+        "https://winraid.level1techs.com/t/guide-howto-unlock-a-tongfang-chassis-bios/33133?page=37"
+      ]
+    },
+    {
+      "id": "monster-tulpar-t5-v18.1",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "TULPAR T5 V18.1"
+      },
+      "chassis": "GK5CN6Z (Tongfang)",
+      "backend": "tongfang_legacy",
+      "verified": false,
+      "notes": [
+        "Eski Tongfang nesli; EC/fan yazimlari test edilmeden kullanilmamali."
+      ],
+      "sources": [
+        "https://www.notebookcheck.net/Monster-Tulpar-T5-Tongfang-GK5CN6Z-i7-8750H-GTX-1060-FHD-Laptop-Review.331426.0.html"
+      ]
+    },
+    {
+      "id": "monster-tulpar-t5-v21.4",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "TULPAR T5 V21.4"
+      },
+      "chassis": "GM5MG0Y (Tongfang)",
+      "backend": "ecmg_tongfang",
+      "verified": false,
+      "notes": [
+        "ECMG penceresi ve farkli EC duzeni; fanlar EC kontrolunde, manuel fan duty etkisiz.",
+        "Klavye RGB ITE 8291 dort bolgeli; tuxedo_keyboard yuklenmesi firmware mod tusu/LED ile catisabilir."
+      ],
+      "sources": [
+        "https://github.com/justbasicfacts/monster-center"
+      ],
+      "avoid_tuxedo_keyboard": true
+    },
+    {
+      "id": "monster-tulpar-t5-v21.5",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "TULPAR T5 V21.5"
+      },
+      "chassis": "GM5MG0O (Tongfang)",
+      "backend": "ecmg_tongfang",
+      "verified": false,
+      "notes": [
+        "Yeni Tongfang nesli; fiziksel tus Super+Alt+F6 olarak gelir, RGB OpenRGB/ITE olabilir.",
+        "Uniwill ekstralari ve manuel EC fan kontrolü beklenmez."
+      ],
+      "sources": [
+        "https://github.com/beng1z/monster-linux-toolkit/blob/main/docs/monster-linux-guide.md"
+      ]
+    },
+    {
+      "id": "monster-tulpar-t7-v20.6",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "TULPAR T7 V20.6"
+      },
+      "chassis": "GM7PG0R (Tongfang)",
+      "backend": "ecmg_tongfang",
+      "verified": false,
+      "notes": [
+        "17 inç yeni Tongfang nesli; doğrulanmadi, güvenli mod önerilir."
+      ],
+      "sources": [
+        "https://forum.sorinelectronics.com/?action=recent"
+      ]
+    },
+    {
+      "id": "monster-abra-a7-v13.2",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "ABRA A7 V13.2"
+      },
+      "chassis": "Clevo NH77DCQ",
+      "backend": "clevo",
+      "verified": false,
+      "notes": [
+        "Clevo tabanli; INOU0000/Uniwill EC arayuzu yok. Yalnizca genel özellikler denenebilir."
+      ],
+      "sources": [
+        "https://techolay.net/sosyal/konu/monster-abra-a7-v13-2-ile-yasanan-olumsuz-deneyimler.168543"
+      ]
+    },
+    {
+      "id": "monster-huma-h4-v1.1",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_name": "HUMA H4 V1.1"
+      },
+      "chassis": "Clevo P640 (board 6-71-P640-HO2A)",
+      "backend": "clevo",
+      "verified": false,
+      "notes": [
+        "Clevo tabanli is bilgisayari; Uniwill EC/fan/batarya destegi beklenmez."
+      ],
+      "sources": [
+        "https://badcaps.net/forum/document-software-archive/schematics-and-boardviews/3745573-monster-huma-h4-v1-1-6-71-p640-ho2a-i-need-a-boardvi%CC%87ew"
+      ]
+    },
+    {
+      "id": "monster-huma-generic",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_prefix": "HUMA"
+      },
+      "chassis": "HUMA (revizyona gore Clevo/Tongfang)",
+      "backend": "unknown",
+      "verified": false,
+      "notes": [
+        "Is bilgisayari serisi; revizyonlar arasinda kasa/EC degisir. Tarama sonucu belirleyicidir."
+      ]
+    },
+    {
+      "id": "monster-semruk-generic",
+      "match": {
+        "sys_vendor": "MONSTER",
+        "product_prefix": "SEMRUK"
+      },
+      "chassis": "SEMRUK (üst seviye masaüstü yedegi)",
+      "backend": "unknown",
+      "verified": false,
+      "notes": [
+        "Genellikle Clevo tabanli masaüstü yedegi; Uniwill EC beklenmez."
+      ]
+    }
+  ]
+}

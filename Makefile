@@ -28,6 +28,8 @@ install: $(TARGET)
 	install -Dm0755 packaging/openmonster $(DESTDIR)$(BINDIR)/openmonster
 	install -Dm0644 gui/monstergui.py $(DESTDIR)$(PREFIX)/share/openmonster/monstergui.py
 	install -Dm0644 gui/modes.py $(DESTDIR)$(PREFIX)/share/openmonster/modes.py
+	install -Dm0644 etc/openmonster-compat.json $(DESTDIR)$(PREFIX)/share/openmonster/compat.json
+	install -Dm0644 docs/uyumluluk.md $(DESTDIR)$(PREFIX)/share/doc/openmonster/uyumluluk.md
 	install -Dm0644 packaging/openmonster.desktop $(DESTDIR)$(PREFIX)/share/applications/openmonster.desktop
 	install -Dm0644 assets/openmonster.svg $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/openmonster.svg
 	install -Dm0644 assets/github.svg $(DESTDIR)$(PREFIX)/share/openmonster/assets/github.svg
@@ -55,6 +57,8 @@ uninstall:
 	rm -f $(DESTDIR)$(BINDIR)/monsterctl $(DESTDIR)$(BINDIR)/openmonster
 	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/monstergui.py
 	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/modes.py
+	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/compat.json
+	rm -f $(DESTDIR)$(PREFIX)/share/doc/openmonster/uyumluluk.md
 	rm -f $(DESTDIR)$(PREFIX)/share/applications/openmonster.desktop
 	rm -f $(DESTDIR)$(PREFIX)/share/icons/hicolor/scalable/apps/openmonster.svg
 	rm -f $(DESTDIR)$(PREFIX)/share/openmonster/assets/github.svg

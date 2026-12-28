@@ -5,7 +5,7 @@ set -euo pipefail
 
 SRC="${SRC:-/src}"
 OUT="${OUT:-/out}"
-VERSION="${VERSION:-1.5.1}"
+VERSION="${VERSION:-1.6.0}"
 
 BUILD=/tmp/openmonster-portable
 rm -rf "$BUILD"

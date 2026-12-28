@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.5.1 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.6.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -43,7 +43,8 @@ from PyQt6.QtWidgets import (
     QSpinBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QColorDialog,
     QScrollArea, QComboBox, QCheckBox, QSystemTrayIcon, QMenu, QDialog,
     QLineEdit, QFormLayout, QDialogButtonBox, QMessageBox, QTabWidget,
-    QProgressBar,
+    QProgressBar, QTableWidget, QTableWidgetItem, QHeaderView,
+    QAbstractItemView,
 )
 
 try:
@@ -57,7 +58,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.5.1"
+APP_VERSION = "1.6.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -869,6 +870,208 @@ def load_last_settings(settings):
 
 def save_settings(data):
     return save_json(SETTINGS_FILE, data)
+
+
+# ---------- donanim uyumlulugu / ilk kurulum ----------
+def hardware_report_path():
+    return os.path.join(CONFIG_DIR, "hardware.json")
+
+
+def load_hardware_report():
+    data = load_json(hardware_report_path(), None)
+    return data if isinstance(data, dict) else {}
+
+
+def save_hardware_report(report):
+    return save_json(hardware_report_path(), report)
+
+
+def load_compat_models():
+    for path in (os.path.join(APP_DIR, "etc", "openmonster-compat.json"),
+                 "/usr/share/openmonster/compat.json"):
+        data = load_json(path, None)
+        if isinstance(data, dict) and isinstance(data.get("models"), list):
+            return data["models"]
+    return []
+
+
+def _norm_dmi(value):
+    return " ".join(str(value or "").upper().split())
+
+
+def match_compat_model(report, models=None):
+    if models is None:
+        models = load_compat_models()
+    dmi = report.get("dmi") if isinstance(report, dict) else {}
+    if not isinstance(dmi, dict):
+        return None
+    sv = _norm_dmi(dmi.get("sys_vendor"))
+    pn = _norm_dmi(dmi.get("product_name"))
+    if not sv or not pn:
+        return None
+    prefix_match = None
+    for model in models or []:
+        if not isinstance(model, dict):
+            continue
+        mm = model.get("match") or {}
+        if _norm_dmi(mm.get("sys_vendor")) != sv:
+            continue
+        if mm.get("product_name") and _norm_dmi(mm["product_name"]) == pn:
+            return model
+        if mm.get("product_prefix") and pn.startswith(_norm_dmi(mm["product_prefix"])):
+            if prefix_match is None:
+                prefix_match = model
+    return prefix_match
+
+
+def build_hardware_plan(report, model_entry=None, user=None):
+    """Probe raporu + model kaydi + kullanici onayindan yetenek plani uret."""
+    report = report if isinstance(report, dict) else {}
+    user = user if isinstance(user, dict) else {}
+    backends = report.get("backends") or {}
+    features = report.get("features") or {}
+    uw = backends.get("uniwill") or {}
+    uniwill_ok = bool(uw.get("available"))
+    verified = bool(model_entry and model_entry.get("verified"))
+    model_backend = (model_entry or {}).get("backend") or "unknown"
+    avoid_tux = bool((model_entry or {}).get("avoid_tuxedo_keyboard"))
+    choice = str(user.get("ec_family") or "auto")
+    safe_req = bool(user.get("safe_mode", False))
+    confirm_ec = bool(user.get("confirm_ec", False))
+
+    fan_f = features.get("fan") or {}
+    fan_support = fan_f.get("support", "no")
+    charge_f = features.get("charge_limit") or {}
+    charge_ok = charge_f.get("support") == "yes"
+    charge_profile = (features.get("charge_profile") or {}).get("support") == "yes"
+    rgb_f = features.get("keyboard_rgb") or {}
+    rgb_support = rgb_f.get("support", "no")
+    mode_key_ok = (features.get("mode_key") or {}).get("support") == "yes"
+    extras_raw = features.get("extras") or {}
+
+    manual_needed = not (verified and model_backend == "uniwill" and uniwill_ok)
+
+    ec_allowed = False
+    manual_override = False
+    if not safe_req:
+        if uniwill_ok and verified and not confirm_ec:
+            ec_allowed = True
+        elif confirm_ec and choice == "uniwill":
+            ec_allowed = True
+            manual_override = not verified or not uniwill_ok
+        elif confirm_ec and uniwill_ok and choice in ("auto", ""):
+            ec_allowed = True
+            manual_override = not verified
+        elif confirm_ec and uniwill_ok and model_backend == "uniwill":
+            ec_allowed = True
+            manual_override = True
+
+    allow_ec_writes = ec_allowed and not safe_req
+    caps_fan = allow_ec_writes and (fan_support in ("yes", "partial") or manual_override)
+    caps_charge_limit = allow_ec_writes and (charge_ok or manual_override)
+    caps_charge_profile = bool(charge_profile) and not safe_req and (ec_allowed or verified)
+    caps_rgb = rgb_support == "yes"
+    caps_mode_key = mode_key_ok and not safe_req
+    caps_extras = {}
+    for key in modelib.EXTRA_KEYS:
+        caps_extras[key] = bool(allow_ec_writes and extras_raw.get(key))
+    if manual_override and allow_ec_writes:
+        # Kullanici manuel onay verdi: sysfs yoksa bile yazim denenebilir.
+        for key in modelib.EXTRA_KEYS:
+            if extras_raw.get(key):
+                caps_extras[key] = True
+
+    kmod_uniwill = allow_ec_writes
+    kmod_tuxkb = bool((caps_rgb or caps_mode_key) and not avoid_tux)
+    if not allow_ec_writes and not caps_rgb and not caps_mode_key:
+        kmod_tuxkb = False
+
+    warnings = []
+    for note in (model_entry or {}).get("notes") or []:
+        warnings.append(str(note))
+    if not model_entry:
+        warnings.append("Bu model uyumluluk veritabaninda yok; yetenekler canli taramaya gore belirlendi.")
+    elif not verified:
+        warnings.append("Bu model dogrulanmis olarak isaretli degil; EC ozellikleri icin onay gerekir.")
+    if not uniwill_ok:
+        warnings.append("Uniwill EC arayuzu algilanmadi; fan/batarya/ekstralar guvenli modda kapali.")
+    if safe_req:
+        warnings.append("Guvenli mod secildi: yalnizca genel ozellikler etkin.")
+    if manual_override and allow_ec_writes:
+        warnings.append("Manuel EC onayi verildi (deneysel); risk kullanicida.")
+    if avoid_tux:
+        warnings.append("Bu modelde tuxedo_keyboard yuklenmedi (bilinen mod tusu/EC cakismasi).")
+    if rgb_support == "partial":
+        warnings.append("Klavye RGB kismen algilandi: " + str(rgb_f.get("reason") or "tek bolge destekleniyor") + ".")
+    missing = [str(d.get("name")) for d in (report.get("dependencies") or [])
+               if isinstance(d, dict) and not d.get("present")]
+    if missing:
+        warnings.append("Eksik bagimliliklar: " + ", ".join(missing))
+
+    if allow_ec_writes and verified and not manual_override:
+        mode = "full"
+    elif allow_ec_writes:
+        mode = "experimental"
+    else:
+        mode = "safe"
+
+    backend = "uniwill" if allow_ec_writes else "generic"
+    chassis = str(user.get("chassis") or (model_entry or {}).get("chassis") or "").strip()
+    return {
+        "schema": 1,
+        "mode": mode,
+        "backend": backend,
+        "detected_backend": "uniwill" if uniwill_ok else model_backend,
+        "model_id": (model_entry or {}).get("id"),
+        "product_name": (report.get("dmi") or {}).get("product_name", ""),
+        "chassis": chassis,
+        "verified": verified,
+        "manual_needed": manual_needed,
+        "manual_override": bool(manual_override),
+        "safe_mode": mode == "safe",
+        "kmod_uniwill": bool(kmod_uniwill),
+        "kmod_tuxedo_keyboard": bool(kmod_tuxkb),
+        "caps": {
+            "fan_curve": caps_fan,
+            "fan_manual": caps_fan,
+            "fan_auto": caps_fan,
+            "charge_limit": caps_charge_limit,
+            "charge_profile": caps_charge_profile,
+            "rgb": caps_rgb,
+            "mode_key": caps_mode_key,
+            "extras": caps_extras,
+        },
+        "warnings": warnings,
+        "user": {
+            "chassis": chassis,
+            "ec_family": choice,
+            "confirm_ec": confirm_ec,
+            "safe_mode": safe_req,
+        },
+        "dependencies": report.get("dependencies") or [],
+    }
+
+
+def hardware_conf_text(plan):
+    caps = plan.get("caps") or {}
+    extras = caps.get("extras") or {}
+    lines = [
+        "# OpenMonster donanim yetenek profili (ilk kurulum taramasi)",
+        f"backend={plan.get('backend', 'generic')}",
+        f"safe_mode={1 if plan.get('safe_mode') else 0}",
+        f"manual_override={1 if plan.get('manual_override') else 0}",
+        f"kmod_uniwill={1 if plan.get('kmod_uniwill') else 0}",
+        f"kmod_tuxedo_keyboard={1 if plan.get('kmod_tuxedo_keyboard') else 0}",
+        f"cap_fan_curve={1 if caps.get('fan_curve') else 0}",
+        f"cap_fan_manual={1 if caps.get('fan_manual') else 0}",
+        f"cap_fan_auto={1 if caps.get('fan_auto') else 0}",
+        f"cap_charge_limit={1 if caps.get('charge_limit') else 0}",
+        f"cap_charge_profile={1 if caps.get('charge_profile') else 0}",
+        f"cap_rgb={1 if caps.get('rgb') else 0}",
+        f"cap_mode_key={1 if caps.get('mode_key') else 0}",
+        "cap_extras=" + ",".join(k for k in modelib.EXTRA_KEYS if extras.get(k)),
+    ]
+    return "\n".join(lines) + "\n"
 
 
 # ---------- klavye RGB (dogrudan sysfs; udev ile video grubu yazabilir) ----------
@@ -2400,6 +2603,15 @@ QLabel#modeStatusText {{
     color: #a9b8cf;
     font-size: 12px;
 }}
+QLabel#compatBanner {{
+    color: {C_WARN};
+    background: rgba(251, 191, 36, 0.08);
+    border: 1px solid rgba(251, 191, 36, 0.35);
+    border-radius: 10px;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
 QFrame#previewBox {{
     background: rgba(251, 191, 36, 0.10);
     border: 1px solid rgba(251, 191, 36, 0.45);
@@ -3075,6 +3287,653 @@ class Helper(QProcess):
         self.waitForBytesWritten(100)
 
 
+class SetupWizardDialog(QDialog):
+    """Ilk kurulum donanim taramasi ve yetenek onayi sihirbazi."""
+
+    STATUS_ICON = {"yes": "✅", "partial": "⚠️", "no": "❌", "unknown": "❓"}
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.models = load_compat_models()
+        self.report = None
+        self.model_entry = None
+        self.plan = None
+        self._retry = 0
+        self._scan_generation = 0
+        self._scanning = False
+        self.setWindowTitle("OpenMonster — Donanım Kurulumu")
+        self.setModal(True)
+        self.resize(840, 660)
+        self.setMinimumSize(700, 560)
+        self._build_ui()
+        self._scan_timer = QTimer(self)
+        self._scan_timer.setSingleShot(True)
+        self._scan_timer.timeout.connect(self.start_scan)
+        self._scan_timer.start(70)
+
+    def _build_ui(self):
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(22, 20, 22, 18)
+        lay.setSpacing(12)
+        title = QLabel("Donanım Kurulumu")
+        title.setStyleSheet("font-size: 22px; font-weight: 700;")
+        sub = QLabel(
+            "İlk kurulumda sistem ve donanım salt-okunur taranır; yalnızca "
+            "algılanan ve onaylanan özellikler etkinleştirilir.")
+        sub.setObjectName("muted")
+        sub.setWordWrap(True)
+        lay.addWidget(title)
+        lay.addWidget(sub)
+
+        self.stack = QStackedWidget()
+        lay.addWidget(self.stack, 1)
+
+        # 0 — tarama
+        p0 = QWidget()
+        l0 = QVBoxLayout(p0)
+        l0.setContentsMargins(0, 8, 0, 0)
+        l0.setSpacing(10)
+        self.scan_status = QLabel("Hazırlanıyor…")
+        self.scan_status.setStyleSheet("font-size: 16px; font-weight: 600;")
+        self.scan_status.setWordWrap(True)
+        self.scan_detail = QLabel(
+            "DMI modeli, çekirdek modülleri, INOU0000/ECRR erişimi, "
+            "hwmon, LED, RAPL, giriş cihazları ve bağımlılıklar kontrol edilir. "
+            "Tarama sırasında EC'ye yazma yapılmaz.")
+        self.scan_detail.setObjectName("muted")
+        self.scan_detail.setWordWrap(True)
+        l0.addWidget(self.scan_status)
+        l0.addWidget(self.scan_detail)
+        self.scan_retry_btn = QPushButton("Yeniden Tara")
+        self.scan_retry_btn.setObjectName("secondary")
+        self.scan_retry_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.scan_retry_btn.clicked.connect(lambda: self.start_scan())
+        l0.addWidget(self.scan_retry_btn, 0, Qt.AlignmentFlag.AlignLeft)
+        l0.addStretch()
+        self.stack.addWidget(p0)
+
+        # 1 — sonuç
+        p1 = QWidget()
+        l1 = QVBoxLayout(p1)
+        l1.setContentsMargins(0, 4, 0, 0)
+        l1.setSpacing(10)
+        self.result_head = QLabel("")
+        self.result_head.setWordWrap(True)
+        self.result_head.setStyleSheet("font-size: 14px; font-weight: 600;")
+        l1.addWidget(self.result_head)
+        self.result_table = QTableWidget(0, 3)
+        self.result_table.setHorizontalHeaderLabels(
+            ["Özellik", "Durum", "Ayrıntı"])
+        self.result_table.verticalHeader().setVisible(False)
+        self.result_table.setEditTriggers(
+            QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.result_table.setSelectionMode(
+            QAbstractItemView.SelectionMode.NoSelection)
+        self.result_table.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        self.result_table.setShowGrid(False)
+        hdr = self.result_table.horizontalHeader()
+        hdr.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hdr.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.result_table.setMinimumHeight(240)
+        l1.addWidget(self.result_table, 1)
+        self.deps_lbl = QLabel("")
+        self.deps_lbl.setObjectName("muted")
+        self.deps_lbl.setWordWrap(True)
+        self.deps_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        l1.addWidget(self.deps_lbl)
+        self.deps_btn_row = QHBoxLayout()
+        self.deps_btn_row.setSpacing(8)
+        l1.addLayout(self.deps_btn_row)
+        self.stack.addWidget(p1)
+
+        # 2 — eksik / manuel bilgi
+        p2 = QWidget()
+        l2 = QVBoxLayout(p2)
+        l2.setContentsMargins(0, 4, 0, 0)
+        l2.setSpacing(10)
+        self.manual_head = QLabel("")
+        self.manual_head.setWordWrap(True)
+        self.manual_head.setStyleSheet("font-size: 14px; font-weight: 600;")
+        l2.addWidget(self.manual_head)
+        form = QFormLayout()
+        form.setSpacing(8)
+        self.dmi_lbl = QLabel("")
+        self.dmi_lbl.setObjectName("muted")
+        self.dmi_lbl.setWordWrap(True)
+        form.addRow("Algılanan sistem", self.dmi_lbl)
+        self.chassis_edit = QLineEdit()
+        self.chassis_edit.setPlaceholderText("Örn. GM5AGFO, GM5MG0Y, NH77DCQ")
+        self.chassis_edit.setToolTip(
+            "Kasa/barebone kodu (BIOS, etiket veya destek sayfasından). "
+            "Bilmiyorsanız boş bırakabilirsiniz.")
+        form.addRow("Kasa / barebone kodu", self.chassis_edit)
+        self.ec_combo = QComboBox()
+        for label, val in (
+                ("Otomatik (Algılanan backend)", "auto"),
+                ("Uniwill / Tongfang (INOU0000)", "uniwill"),
+                ("Tongfang ECMG (yeni nesil)", "ecmg_tongfang"),
+                ("Clevo", "clevo"),
+                ("Bilmiyorum / güvenli mod", "unknown")):
+            self.ec_combo.addItem(label, val)
+        form.addRow("EC / kasa ailesi", self.ec_combo)
+        l2.addLayout(form)
+        self.manual_ec_cb = QCheckBox(
+            "EC özelliklerini (fan, batarya, ekstralar) deneysel etkinleştir "
+            "— risk bende")
+        self.manual_ec_cb.setToolTip(
+            "Kapalı bırakılırsa güvenli mod uygulanır: yalnızca CPU/RAPL/"
+            "ekran/webcam gibi genel özellikler açık kalır.")
+        l2.addWidget(self.manual_ec_cb)
+        self.manual_warn = QLabel("")
+        self.manual_warn.setWordWrap(True)
+        self.manual_warn.setStyleSheet(f"color: {C_WARN};")
+        l2.addWidget(self.manual_warn)
+        l2.addStretch()
+        self.stack.addWidget(p2)
+
+        # 3 — özet
+        p3 = QWidget()
+        l3 = QVBoxLayout(p3)
+        l3.setContentsMargins(0, 4, 0, 0)
+        l3.setSpacing(10)
+        self.summary_lbl = QLabel("")
+        self.summary_lbl.setWordWrap(True)
+        self.summary_lbl.setTextFormat(Qt.TextFormat.RichText)
+        self.summary_lbl.setTextInteractionFlags(
+            Qt.TextInteractionFlag.TextSelectableByMouse)
+        l3.addWidget(self.summary_lbl)
+        self.summary_warn = QLabel("")
+        self.summary_warn.setWordWrap(True)
+        self.summary_warn.setStyleSheet(f"color: {C_WARN};")
+        l3.addWidget(self.summary_warn)
+        l3.addStretch()
+        self.stack.addWidget(p3)
+
+        foot = QHBoxLayout()
+        foot.setSpacing(8)
+        self.back_btn = QPushButton("Geri")
+        self.back_btn.setObjectName("ghost")
+        self.back_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.back_btn.clicked.connect(self._go_back)
+        foot.addWidget(self.back_btn)
+        foot.addStretch()
+        self.safe_btn = QPushButton("Güvenli modda başla")
+        self.safe_btn.setObjectName("ghost")
+        self.safe_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.safe_btn.clicked.connect(self._save_safe)
+        foot.addWidget(self.safe_btn)
+        self.next_btn = QPushButton("İleri")
+        self.next_btn.setObjectName("primary")
+        self.next_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.next_btn.clicked.connect(self._go_next)
+        foot.addWidget(self.next_btn)
+        self.save_btn = QPushButton("Kaydet ve Başla")
+        self.save_btn.setObjectName("primary")
+        self.save_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.save_btn.clicked.connect(lambda: self._save_plan())
+        foot.addWidget(self.save_btn)
+        lay.addLayout(foot)
+        self._go_page(0)
+
+    # ---- gezinme ----
+    def _go_page(self, idx):
+        idx = max(0, min(3, int(idx)))
+        self.stack.setCurrentIndex(idx)
+        self.back_btn.setVisible(idx > 0)
+        self.next_btn.setVisible(idx < 3)
+        if idx == 0:
+            self.next_btn.setEnabled(bool(self.report) and not self._scanning)
+        elif idx == 1:
+            self.next_btn.setEnabled(bool(self.plan))
+        elif idx == 2:
+            self.next_btn.setEnabled(bool(self.report))
+            self.next_btn.setText("Özet")
+        if idx != 2:
+            self.next_btn.setText("İleri")
+        self.save_btn.setVisible(idx == 3)
+        self.safe_btn.setVisible(idx in (2, 3) and bool(self.report))
+
+    def _go_back(self):
+        idx = self.stack.currentIndex()
+        if idx == 3:
+            self._go_page(2 if self._need_manual_page() else 1)
+        elif idx == 2:
+            self._go_page(1)
+        elif idx == 1:
+            self._go_page(0)
+
+    def _go_next(self):
+        idx = self.stack.currentIndex()
+        if idx == 0:
+            if self.report:
+                self._recompute_plan()
+                self._go_page(1)
+        elif idx == 1:
+            self._populate_manual()
+            self._recompute_plan()
+            self._go_page(2 if self._need_manual_page() else 3)
+        elif idx == 2:
+            self._recompute_plan()
+            self._go_page(3)
+
+    def _need_manual_page(self):
+        if not self.report:
+            return True
+        return bool(self.plan and self.plan.get("manual_needed"))
+
+    # ---- tarama ----
+    def start_scan(self):
+        self._scan_generation += 1
+        gen = self._scan_generation
+        self.report = None
+        self.model_entry = None
+        self.plan = None
+        self._scanning = True
+        self._go_page(0)
+        self.scan_status.setText("Taranıyor…")
+        self.scan_detail.setText(
+            "Root yardımcısı üzerinden donanım salt-okunur taranıyor. "
+            "Bir pkexec onayı çıkarsa lütfen onaylayın.")
+        self.next_btn.setEnabled(False)
+        if self.app.helper.active:
+            self._send_probe(gen)
+        else:
+            self.app.helper.start_job()
+            self._wait_helper(0, gen)
+
+    def _wait_helper(self, attempt, gen):
+        if gen != self._scan_generation or not self.isVisible():
+            return
+        if self.app.helper.active:
+            self._send_probe(gen)
+            return
+        if attempt >= 25:
+            self._unprivileged_scan(gen)
+            return
+        self.scan_status.setText("Root yardımcısı bekleniyor…")
+        self.scan_detail.setText(
+            "Ekrandaki root (pkexec) onayını verin. Onay verilmezse "
+            "kısmi/salt-okunur tarama ile güvenli mod önerilir.")
+        QTimer.singleShot(400, lambda: self._wait_helper(attempt + 1, gen))
+
+    def _send_probe(self, gen):
+        self.scan_status.setText("Donanım taranıyor…")
+        self.app.helper.send(
+            ["probe", "--json"],
+            cb=lambda lines: self._on_probe_lines(lines, gen))
+
+    def _on_probe_lines(self, lines, gen):
+        if not self.isVisible() or gen != self._scan_generation:
+            return
+        data = None
+        for line in reversed(lines or []):
+            line = str(line).strip()
+            if line.startswith("{"):
+                try:
+                    data = json.loads(line)
+                    break
+                except ValueError:
+                    pass
+        if not isinstance(data, dict):
+            self.scan_status.setText("Tarama başarısız")
+            self.scan_detail.setText(
+                "Donanım bilgisi okunamadı. Yeniden taramayı deneyin; "
+                "gerekirse güvenli modla devam edin.")
+            self._scanning = False
+            self.next_btn.setEnabled(False)
+            return
+        self._handle_probe(data, partial=False)
+
+    def _unprivileged_scan(self, gen):
+        if gen != self._scan_generation or not self.isVisible():
+            return
+        try:
+            res = subprocess.run([monsterctl_bin(), "probe", "--json"],
+                                 capture_output=True, text=True, timeout=4)
+            data = json.loads((res.stdout or "").strip().splitlines()[-1])
+        except (OSError, subprocess.SubprocessError, ValueError, IndexError):
+            data = None
+        if not isinstance(data, dict):
+            self.scan_status.setText("Tarama yapılamadı")
+            self.scan_detail.setText(
+                "Root bağlantısı kurulamadı ve yerel tarama da başarısız.")
+            self._scanning = False
+            self.next_btn.setEnabled(False)
+            return
+        self._handle_probe(data, partial=True)
+
+    def _handle_probe(self, data, partial=False):
+        self._scanning = False
+        self.report = data
+        self.model_entry = match_compat_model(data, self.models)
+        self._partial = bool(partial)
+        self._populate_result()
+        self._populate_manual()
+        self._recompute_plan()
+        self._go_page(1)
+
+    # ---- sonuç tablosu ----
+    def _populate_result(self):
+        data = self.report or {}
+        dmi = data.get("dmi") or {}
+        vend = str(dmi.get("sys_vendor") or "?")
+        prod = str(dmi.get("product_name") or "?")
+        if self.model_entry:
+            ch = self.model_entry.get("chassis") or "-"
+            if self.model_entry.get("verified"):
+                self.result_head.setText(
+                    f"Model tanındı: {vend} {prod} · {ch} (doğrulanmış)")
+            else:
+                self.result_head.setText(
+                    f"Model tanındı ancak doğrulanmamış: {vend} {prod} · {ch}")
+        else:
+            self.result_head.setText(
+                f"Model uyumluluk veritabanında yok: {vend} {prod}")
+        rows = self._feature_rows(data)
+        self.result_table.setRowCount(len(rows))
+        for r, (name, icon, detail) in enumerate(rows):
+            self.result_table.setItem(r, 0, QTableWidgetItem(name))
+            it = QTableWidgetItem(icon)
+            it.setTextAlignment(Qt.AlignmentFlag.AlignCenter)
+            self.result_table.setItem(r, 1, it)
+            self.result_table.setItem(r, 2, QTableWidgetItem(detail))
+        self.result_table.resizeRowsToContents()
+        self._populate_deps(data)
+
+    def _feature_rows(self, data):
+        feats = data.get("features") or {}
+        backs = data.get("backends") or {}
+        uw = backs.get("uniwill") or {}
+        dmi = data.get("dmi") or {}
+        rows = []
+        if self._partial:
+            rows.append(("Tarama", "⚠️",
+                         "Root bağlantısı yok: kısmi/salt-okunur tarama"))
+        model_icon = "✅" if (self.model_entry and self.model_entry.get("verified")) else (
+            "⚠️" if self.model_entry else "❓")
+        chassis = (self.model_entry or {}).get("chassis") or "-"
+        rows.append(("Model / kasa",
+                     model_icon,
+                     f"{dmi.get('sys_vendor', '?')} {dmi.get('product_name', '?')}"
+                     f" · {chassis} · kesinlik: "
+                     f"{'doğrulanmış' if model_icon == '✅' else ('doğrulanmamış' if model_icon == '⚠️' else 'bilinmiyor')}"))
+        uw_reason = uw.get("reason") or ""
+        rows.append(("Uniwill EC (INOU0000 + ECRR)",
+                     "✅" if uw.get("available") else "❌",
+                     "ECRR okundu" if uw.get("available") else uw_reason))
+        fan = feats.get("fan") or {}
+        fan_detail = fan.get("reason") or ("hwmon uniwill" if fan.get("hwmon") else "hazır")
+        rows.append(("Fan kontrolü",
+                     self.STATUS_ICON.get(fan.get("support", "no"), "❌"),
+                     fan_detail))
+        cl = feats.get("charge_limit") or {}
+        rows.append(("Batarya şarj limiti",
+                     self.STATUS_ICON.get(cl.get("support", "no"), "❌"),
+                     cl.get("reason") or ("EC 0x07B9" if cl.get("support") == "yes" else "-")))
+        cp = feats.get("charge_profile") or {}
+        rows.append(("Batarya şarj profili",
+                     self.STATUS_ICON.get(cp.get("support", "no"), "❌"),
+                     "tuxedo_keyboard charging_profile" if cp.get("support") == "yes" else "-"))
+        rgb = feats.get("keyboard_rgb") or {}
+        rgb_sup = rgb.get("support", "no")
+        rows.append(("Klavye RGB",
+                     self.STATUS_ICON.get(rgb_sup, "❌"),
+                     f"mod={rgb.get('mode', '-')} bölge={rgb.get('zones', 0)}"
+                     + (f" · {rgb.get('reason')}" if rgb.get("reason") else "")))
+        mk = feats.get("mode_key") or {}
+        devs = ", ".join(mk.get("devices") or []) or "cihaz yok"
+        rows.append(("Fiziksel mod tuşu",
+                     self.STATUS_ICON.get(mk.get("support", "no"), "❌"),
+                     devs))
+        ex = feats.get("extras") or {}
+        n_ex = sum(1 for v in ex.values() if v)
+        rows.append(("Sistem ekstraları",
+                     "✅" if n_ex == 5 else ("⚠️" if n_ex else "❌"),
+                     f"{n_ex}/5 algılandı: " +
+                     (", ".join(k for k, v in ex.items() if v) or "-")))
+        rapl = (feats.get("rapl") or {}).get("support") == "yes"
+        cpu = feats.get("cpu") or {}
+        rows.append(("CPU / RAPL",
+                     "✅" if rapl or cpu.get("governor") else "❌",
+                     f"RAPL={'var' if rapl else 'yok'} · governor={bool(cpu.get('governor'))}"
+                     f" · EPP={bool(cpu.get('epp'))}"))
+        disp = (feats.get("display_brightness") or {}).get("support") == "yes"
+        rows.append(("Ekran parlaklığı", "✅" if disp else "❌",
+                     "backlight sysfs" if disp else "bulunamadı"))
+        wc = (feats.get("webcam_controls") or {}).get("support") == "yes"
+        wp = (feats.get("webcam_power") or {}).get("support") == "yes"
+        rows.append(("Webcam",
+                     "✅" if (wc or wp) else "❌",
+                     f"kontroller={'var' if wc else 'yok'} · güç={'var' if wp else 'yok'}"))
+        bat = (feats.get("battery") or {}).get("support") == "yes"
+        rows.append(("Batarya izleme", "✅" if bat else "❌",
+                     "BAT0" if bat else "bulunamadı"))
+        return rows
+
+    def _populate_deps(self, data):
+        while self.deps_btn_row.count():
+            it = self.deps_btn_row.takeAt(0)
+            w = it.widget()
+            if w is not None:
+                w.deleteLater()
+        missing = [d for d in (data.get("dependencies") or [])
+                   if isinstance(d, dict) and not d.get("present")]
+        if not missing:
+            self.deps_lbl.setText("Tüm isteğe bağlı bağımlılıklar mevcut.")
+            return
+        lines = ["Eksik bağımlılıklar:"]
+        mods = ("acpi_call", "uniwill-laptop", "tuxedo_keyboard")
+        for dep in missing:
+            name = str(dep.get("name", "?"))
+            hint = str(dep.get("hint", ""))
+            if dep.get("kind") == "module" and name in mods:
+                lines.append(f"• {name} modülü yok — {hint}")
+                btn = QPushButton(f"{name} modülünü yükle")
+                btn.setObjectName("secondary")
+                btn.setCursor(Qt.CursorShape.PointingHandCursor)
+                btn.clicked.connect(lambda _=False, m=name: self._load_module(m))
+                self.deps_btn_row.addWidget(btn)
+            elif name == "v4l2-ctl":
+                lines.append(
+                    "• v4l2-ctl yok — v4l-utils paketini kurun "
+                    "(ör. Arch: sudo pacman -S v4l-utils).")
+            else:
+                lines.append(f"• {name} yok — {hint}")
+        self.deps_btn_row.addStretch()
+        self.deps_lbl.setText("\n".join(lines))
+
+    def _load_module(self, mod):
+        if not self.app.helper.active:
+            self.app.helper.start_job()
+            self.deps_lbl.setText(
+                "Root bağlantısı bekleniyor… Onaydan sonra modülü tekrar yükleyin.")
+            return
+        self.app.log(f"Donanım bağımlılığı yükleniyor: {mod} (modprobe)")
+        self.app.helper.send(
+            ["hardware", "modprobe", mod],
+            cb=lambda lines: self._on_module_loaded(mod, lines))
+
+    def _on_module_loaded(self, mod, lines):
+        ok = any("Modul yuklendi" in str(l) for l in (lines or []))
+        self.app.log(f"{mod}: " + ("yüklendi, yeniden taranıyor" if ok
+                                   else "yüklenemedi"))
+        QTimer.singleShot(50, self.start_scan)
+
+    # ---- manuel bilgi ----
+    def _populate_manual(self):
+        data = self.report or {}
+        dmi = data.get("dmi") or {}
+        self.dmi_lbl.setText(
+            f"{dmi.get('sys_vendor', '?')} {dmi.get('product_name', '?')} · "
+            f"anakart: {dmi.get('board_name', '?')} · BIOS: "
+            f"{dmi.get('bios_version', '?')}")
+        if self.model_entry and not self.chassis_edit.text().strip():
+            self.chassis_edit.setText(str(self.model_entry.get("chassis") or ""))
+        if self.model_entry:
+            if self.model_entry.get("verified"):
+                self.manual_head.setText(
+                    "Bu model doğrulanmış; bilgileri isterseniz güncelleyebilirsiniz.")
+            else:
+                self.manual_head.setText(
+                    "Bu model doğrulanmamış. Kasa/EC bilgisini kontrol edin; "
+                    "emin değilseniz güvenli modda kalın.")
+        else:
+            self.manual_head.setText(
+                "Bu model uyumluluk veritabanında bulunamadı. Kasa/EC ailesini "
+                "girebilir veya güvenli modda kalabilirsiniz.")
+        self.ec_combo.setCurrentIndex(0)
+        self.manual_ec_cb.setChecked(False)
+        self._update_manual_warn()
+
+    def _update_manual_warn(self, *_):
+        data = self.report or {}
+        uw = (data.get("backends") or {}).get("uniwill") or {}
+        choice = self.ec_combo.currentData()
+        if self.manual_ec_cb.isChecked():
+            if choice in ("clevo", "ecmg_tongfang", "unknown") or (
+                    choice == "auto" and not uw.get("available")):
+                self.manual_warn.setText(
+                    "Seçilen backend için EC yazımı bu sürümde desteklenmiyor; "
+                    "güvenli mod uygulanacak. Yalnızca Uniwill (INOU0000) "
+                    "seçimiyle deneysel EC yazımı etkinleşebilir.")
+            elif not uw.get("available"):
+                self.manual_warn.setText(
+                    "Uniwill EC taraması başarısız olsa da manuel onayla "
+                    "denenecek. Emin değilseniz bu seçeneği kapatın.")
+            elif not (self.model_entry and self.model_entry.get("verified")):
+                self.manual_warn.setText(
+                    "Model doğrulanmamış: fan/batarya/ekstra yazımları "
+                    "deneysel olacak. Emin değilseniz güvenli modda kalın.")
+            else:
+                self.manual_warn.setText("")
+        else:
+            self.manual_warn.setText(
+                "Güvenli mod: yalnızca CPU, RAPL, ekran, webcam, temizlik gibi "
+                "genel özellikler açık; EC yazımları kapalı.")
+
+    def _collect_user(self):
+        return {
+            "chassis": self.chassis_edit.text().strip(),
+            "ec_family": self.ec_combo.currentData() or "auto",
+            "confirm_ec": bool(self.manual_ec_cb.isChecked()),
+            "safe_mode": False,
+        }
+
+    def _recompute_plan(self, extra=None):
+        user = self._collect_user()
+        if isinstance(extra, dict):
+            user.update(extra)
+        self.plan = build_hardware_plan(self.report, self.model_entry, user)
+        self._render_summary()
+
+    def _render_summary(self):
+        plan = self.plan or {}
+        caps = plan.get("caps") or {}
+        ex = caps.get("extras") or {}
+        mode_txt = {
+            "full": "✅ Tam uyumlu",
+            "experimental": "⚠️ Deneysel / manuel onaylı",
+            "safe": "⛔ Güvenli mod",
+        }.get(plan.get("mode"), "❓")
+        def row(label, on):
+            return f"<tr><td>{label}</td><td>{'✅ Açık' if on else '❌ Kapalı'}</td></tr>"
+        ex_on = [k for k, v in ex.items() if v]
+        html = [
+            f"<h3>{mode_txt}</h3>",
+            f"<p><b>Model:</b> {plan.get('product_name') or '?'} &nbsp; "
+            f"<b>Kasa:</b> {plan.get('chassis') or '-'} &nbsp; "
+            f"<b>Backend:</b> {plan.get('backend')} "
+            f"(algılanan: {plan.get('detected_backend')})</p>",
+            "<table cellspacing='4'>",
+            row("Fan kontrolü", caps.get("fan_curve")),
+            row("Batarya şarj limiti", caps.get("charge_limit")),
+            row("Batarya şarj profili", caps.get("charge_profile")),
+            row("Klavye RGB", caps.get("rgb")),
+            row("Fiziksel mod tuşu", caps.get("mode_key")),
+            f"<tr><td>Ekstralar</td><td>{'✅ ' + ', '.join(ex_on) if ex_on else '❌ Kapalı'}</td></tr>",
+            f"<tr><td>Modüller</td><td>uniwill-laptop={'yüklenecek' if plan.get('kmod_uniwill') else 'hayır'}, "
+            f"tuxedo_keyboard={'yüklenecek' if plan.get('kmod_tuxedo_keyboard') else 'hayır'}</td></tr>",
+            "</table>",
+        ]
+        if plan.get("manual_override"):
+            html.append("<p><b>Manuel risk onayı:</b> evet</p>")
+        self.summary_lbl.setText("".join(html))
+        warns = plan.get("warnings") or []
+        self.summary_warn.setText(
+            ("Uyarılar:\n• " + "\n• ".join(warns)) if warns else "")
+
+    # ---- kaydet ----
+    def _save_plan(self, extra=None, safe=False):
+        if not isinstance(self.report, dict) or not self.report:
+            return
+        if safe:
+            self.manual_ec_cb.setChecked(False)
+            extra = dict(extra or {})
+            extra["safe_mode"] = True
+            extra["confirm_ec"] = False
+        self._recompute_plan(extra)
+        plan = self.plan
+        if not self.app.helper.active:
+            self.app.helper.start_job()
+            self.summary_warn.setText(
+                "Kaydetmek için root bağlantısı gerekli. Ekrandaki pkexec "
+                "onayından sonra 'Kaydet ve Başla' düğmesine tekrar basın.")
+            return
+        conf = hardware_conf_text(plan)
+        payload = base64.b64encode(conf.encode("utf-8")).decode("ascii")
+        self.save_btn.setEnabled(False)
+        self.safe_btn.setEnabled(False)
+        self.app.helper.send(
+            ["hardware", "apply", payload],
+            cb=lambda lines: self._on_saved(lines, plan, conf))
+
+    def _save_safe(self):
+        self._save_plan(safe=True)
+
+    def _on_saved(self, lines, plan, conf):
+        self.save_btn.setEnabled(True)
+        self.safe_btn.setEnabled(True)
+        ok = any("Donanim profili kaydedildi" in str(l) for l in (lines or []))
+        if not ok:
+            self.summary_warn.setText(
+                "Donanım profili kaydedilemedi. Root bağlantısını kontrol edip "
+                "tekrar deneyin.")
+            return
+        report = dict(self.report or {})
+        report["plan"] = plan
+        report["plan_conf"] = conf
+        report["saved_at"] = int(time.time())
+        report["app_version"] = APP_VERSION
+        report["model"] = {
+            "id": (self.model_entry or {}).get("id"),
+            "chassis": (self.model_entry or {}).get("chassis"),
+            "verified": bool(self.model_entry and self.model_entry.get("verified")),
+            "backend": (self.model_entry or {}).get("backend"),
+        }
+        save_hardware_report(report)
+        self.app._hw_report = report
+        self.app._hw_plan = plan
+        self.app.settings["setup_done"] = True
+        self.app.settings["hardware_backend"] = plan.get("backend")
+        self.app.settings["hardware_mode"] = plan.get("mode")
+        self.app.settings["hardware_checked_at"] = int(time.time())
+        save_settings(self.app.settings)
+        if not (plan.get("caps") or {}).get("mode_key"):
+            self.app.settings["mode_key_enabled"] = False
+            save_settings(self.app.settings)
+        self.app.log(
+            f"Donanım kurulumu tamamlandı: mod={plan.get('mode')} "
+            f"backend={plan.get('backend')} kasa={plan.get('chassis') or '-'}")
+        self.app.toast("Donanım kurulumu tamamlandı")
+        self.app._refresh_capability_ui()
+        if hasattr(self.app, "sync_autoprofile"):
+            self.app.sync_autoprofile()
+        self.accept()
+
+
 class Main(QMainWindow):
     def _prepare_page_layout(self):
         if _safe_int(self.settings.get("page_layout", 0), 0, 99, 0) < 2:
@@ -3095,6 +3954,10 @@ class Main(QMainWindow):
         self.helper = Helper(self)
         self.start_hidden = start_hidden
         self.settings = load_settings()
+        self._hw_report = load_hardware_report()
+        self._hw_plan = (self._hw_report.get("plan")
+                         if isinstance(self._hw_report.get("plan"), dict) else None)
+        self._setup_dialog = None
         self._prepare_page_layout()
         self.mode_caps = mode_caps_now()
         self.mode_store = modelib.load_store(PROFILES_FILE, self.settings,
@@ -3218,6 +4081,7 @@ class Main(QMainWindow):
         self._restore_ui_from_last_settings()
         self._init_toast()
         self._refresh_mode_ui()
+        self._refresh_capability_ui()
         self._init_tray()
         self._init_shortcuts()
         env_page = os.environ.get("MONSTER_GUI_PAGE")
@@ -3252,6 +4116,7 @@ class Main(QMainWindow):
             QTimer.singleShot(4200, lambda: self._update_check(silent=True))
         self.refresh()
         QTimer.singleShot(300, self._suppress_tcc_shortcut)
+        QTimer.singleShot(650, self._maybe_open_setup)
         if self.start_hidden and getattr(self, "tray", None) and self.tray.isVisible():
             self.tray.showMessage(APP_NAME, "Arka planda çalışıyor. Menü için simgeye sağ tıklayın.",
                                   QSystemTrayIcon.MessageIcon.Information, 3500)
@@ -3295,6 +4160,7 @@ class Main(QMainWindow):
             self._mode_initial_scroll_done = True
             QTimer.singleShot(160, self._scroll_mode_into_view)
             QTimer.singleShot(650, self._scroll_mode_into_view)
+        QTimer.singleShot(350, self._maybe_open_setup)
 
     def resizeEvent(self, ev):
         super().resizeEvent(ev)
@@ -4121,6 +4987,11 @@ class Main(QMainWindow):
         key_row.addWidget(self.mode_key_cb)
         key_row.addStretch()
         l.addLayout(key_row)
+        self.compat_banner = QLabel("")
+        self.compat_banner.setObjectName("compatBanner")
+        self.compat_banner.setWordWrap(True)
+        self.compat_banner.hide()
+        l.addWidget(self.compat_banner)
 
         self.auto_banner = Card()
         self.auto_banner.setObjectName("autoBanner")
@@ -4313,6 +5184,98 @@ class Main(QMainWindow):
         if not self.isVisible():
             self.show_window()
         self._go(0)
+
+    # ---- donanim uyumlulugu / ilk kurulum ----
+    def _cap_enabled(self, name):
+        plan = self._hw_plan
+        if not isinstance(plan, dict):
+            return True
+        caps = plan.get("caps") or {}
+        if name in caps:
+            return bool(caps.get(name))
+        if name in (caps.get("extras") or {}):
+            return bool(caps["extras"][name])
+        return True
+
+    def _refresh_capability_ui(self):
+        plan = self._hw_plan if isinstance(self._hw_plan, dict) else None
+        mode = (plan or {}).get("mode")
+        labels = {"full": "Tam uyumlu", "experimental": "Deneysel",
+                  "safe": "Güvenli mod"}
+        warn = ""
+        if plan:
+            warns = plan.get("warnings") or []
+            warn = str(warns[0]) if warns else ""
+        if hasattr(self, "compat_banner"):
+            if plan and mode != "full":
+                txt = (f"⚠ {labels.get(mode, mode)}: "
+                       + (warn or "Bazı EC özellikleri devre dışı."))
+                txt += "  ·  Sistem > Araçlar’dan yeniden tarayabilirsiniz."
+                self.compat_banner.setText(txt)
+                self.compat_banner.show()
+            else:
+                self.compat_banner.hide()
+        if hasattr(self, "mode_key_cb"):
+            allowed = True if not plan else bool(
+                (plan.get("caps") or {}).get("mode_key"))
+            base_tip = ("Klavyedeki gösterge (fan) tuşuna her basışta Modlar "
+                        "ekranındaki modları sırayla uygular; Otomatik dahil "
+                        "değildir.")
+            if allowed:
+                self.mode_key_cb.setEnabled(True)
+                self.mode_key_cb.setToolTip(base_tip)
+            else:
+                self.mode_key_cb.blockSignals(True)
+                self.mode_key_cb.setChecked(False)
+                self.mode_key_cb.blockSignals(False)
+                self.mode_key_cb.setEnabled(False)
+                self.mode_key_cb.setToolTip(
+                    "Bu donanım profilinde fiziksel mod tuşu algılanmadı.")
+        if hasattr(self, "hw_summary"):
+            if plan:
+                chassis = plan.get("chassis") or "-"
+                self.hw_summary.setText(
+                    f"Profil: {labels.get(mode, mode)} · Backend: "
+                    f"{plan.get('backend')} · Kasa: {chassis} · "
+                    f"Model: {plan.get('product_name') or '?'}")
+            else:
+                self.hw_summary.setText(
+                    "Henüz donanım taraması yapılmadı. İlk kurulumda veya "
+                    "aşağıdaki düğmeyle tarama yapılır.")
+
+    def _maybe_open_setup(self):
+        if os.environ.get("MONSTER_GUI_NO_ROOT") == "1":
+            return
+        if self.settings.get("setup_done", False):
+            return
+        if not self.isVisible():
+            return
+        if self._setup_dialog is not None and self._setup_dialog.isVisible():
+            return
+        self.open_setup_wizard()
+
+    def open_setup_wizard(self):
+        if self._setup_dialog is not None:
+            try:
+                if self._setup_dialog.isVisible():
+                    self._setup_dialog.raise_()
+                    self._setup_dialog.activateWindow()
+                    return
+            except RuntimeError:
+                self._setup_dialog = None
+        dlg = SetupWizardDialog(self)
+        self._setup_dialog = dlg
+        dlg.finished.connect(lambda _=0, d=dlg: self._setup_closed(d))
+        dlg.show()
+
+    def _setup_closed(self, dlg):
+        try:
+            if self._setup_dialog is not dlg:
+                return
+            self._setup_dialog = None
+            self._refresh_capability_ui()
+        finally:
+            dlg.deleteLater()
 
     def _refresh_mode_ui(self):
         store = self.mode_store
@@ -6284,6 +7247,31 @@ class Main(QMainWindow):
         drow.addStretch()
         dl.addLayout(drow)
         tools_grid.addWidget(diag, 1, 0)
+
+        hwcard = Card()
+        hl = QVBoxLayout(hwcard)
+        hl.setContentsMargins(18, 16, 18, 16)
+        hl.setSpacing(8)
+        hl.addWidget(make_title("DONANIM TARAMASI / UYUMLULUK"))
+        hl.addWidget(self._hint(
+            "Model, kasa, EC yetenekleri ve bağımlılıkları salt-okunur tarar. "
+            "Desteklenmeyen donanımda fan/batarya/ekstra yazımları güvenli "
+            "modda kapalı kalır."))
+        self.hw_summary = QLabel("")
+        self.hw_summary.setObjectName("muted")
+        self.hw_summary.setWordWrap(True)
+        hl.addWidget(self.hw_summary)
+        hwrow = QHBoxLayout()
+        hwrow.setSpacing(10)
+        hwbtn = QPushButton("Donanım taramasını yeniden yap")
+        hwbtn.setObjectName("secondary")
+        hwbtn.setCursor(Qt.CursorShape.PointingHandCursor)
+        hwbtn.clicked.connect(self.open_setup_wizard)
+        self.hw_rescan_btn = hwbtn
+        hwrow.addWidget(hwbtn)
+        hwrow.addStretch()
+        hl.addLayout(hwrow)
+        tools_grid.addWidget(hwcard, 2, 0)
         self._init_section_tab(self.sys_tabs, sys_kinds, "last_sys_tab")
         return page
 
@@ -7478,6 +8466,8 @@ class Main(QMainWindow):
 
     def on_helper_event(self, name):
         if name in ("fankey", "key:184"):
+            if not self._cap_enabled("mode_key"):
+                return
             if not self.settings.get("mode_key_enabled", True):
                 self.log("Fiziksel mod tuşu kapalı; olay yok sayıldı.")
                 return

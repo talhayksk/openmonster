@@ -5,6 +5,7 @@ import json
 import os
 import sys
 import tempfile
+import time
 import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -443,6 +444,300 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(app2.sys_tabs.count(), 4)
         app2.close()
 
+    def _probe_report(self, uniwill=True, rgb="yes"):
+        return {
+            "schema": 1,
+            "dmi": {"sys_vendor": "MONSTER", "product_name": "ABRA A5 V19.3",
+                    "board_name": "ABRA A5 V19.3", "bios_version": "N.1.07MON02"},
+            "backends": {
+                "uniwill": {"available": uniwill, "inou": uniwill,
+                            "ecrr_test": "ok" if uniwill else "skipped"},
+                "clevo": {"driver_detected": not uniwill, "available": False},
+            },
+            "features": {
+                "fan": {"support": "yes" if uniwill else "no",
+                        "write_safe": uniwill, "hwmon": uniwill},
+                "charge_limit": {"support": "yes" if uniwill else "no",
+                                 "write_safe": uniwill},
+                "charge_profile": {"support": "yes" if uniwill else "no"},
+                "keyboard_rgb": {"support": rgb, "mode": "single_zone",
+                                 "zones": 1, "write_safe": rgb == "yes"},
+                "mode_key": {"support": "yes" if uniwill else "no",
+                             "devices": ["TUXEDO Keyboard"] if uniwill else []},
+                "extras": {k: uniwill for k in
+                           ("fn_lock", "super_key", "touchpad_toggle",
+                            "usb_powershare", "ac_auto_boot")},
+                "rapl": {"support": "yes"},
+                "cpu": {"governor": True, "epp": True, "cores": True},
+                "display_brightness": {"support": "yes"},
+                "webcam_controls": {"support": "yes"},
+                "webcam_power": {"support": "yes"},
+                "battery": {"support": "yes"},
+            },
+            "dependencies": [
+                {"name": "acpi_call", "present": True},
+                {"name": "tuxedo_keyboard", "present": True},
+            ],
+        }
+
+    def test_hardware_plan_verified_clevo_and_manual_override(self):
+        models = m.load_compat_models()
+        rep = self._probe_report(True)
+        entry = m.match_compat_model(rep, models)
+        self.assertIsNotNone(entry)
+        self.assertEqual(entry["id"], "monster-abra-a5-v19.3")
+        plan = m.build_hardware_plan(rep, entry, {})
+        self.assertEqual(plan["mode"], "full")
+        self.assertFalse(plan["manual_needed"])
+        self.assertTrue(plan["caps"]["fan_curve"])
+        self.assertTrue(plan["caps"]["charge_limit"])
+        self.assertTrue(plan["caps"]["rgb"])
+        self.assertTrue(plan["caps"]["mode_key"])
+        self.assertTrue(all(plan["caps"]["extras"].values()))
+        conf = m.hardware_conf_text(plan)
+        self.assertIn("backend=uniwill", conf)
+        self.assertIn("safe_mode=0", conf)
+        self.assertIn("cap_fan_curve=1", conf)
+        self.assertIn("cap_extras=fn_lock,super_key,touchpad_toggle,"
+                      "usb_powershare,ac_auto_boot", conf)
+
+        clevo = self._probe_report(False)
+        clevo["dmi"]["product_name"] = "ABRA A7 V13.2"
+        entry2 = m.match_compat_model(clevo, models)
+        self.assertEqual(entry2["id"], "monster-abra-a7-v13.2")
+        plan2 = m.build_hardware_plan(clevo, entry2, {})
+        self.assertEqual(plan2["mode"], "safe")
+        self.assertTrue(plan2["manual_needed"])
+        self.assertFalse(plan2["caps"]["fan_manual"])
+        self.assertFalse(plan2["caps"]["charge_limit"])
+        self.assertFalse(any(plan2["caps"]["extras"].values()))
+
+        # Bilinmeyen Uniwill: onay olmadan guvenli; onayla deneysel.
+        rep3 = self._probe_report(True)
+        rep3["dmi"]["product_name"] = "ABRA A5 V99.9"
+        entry3 = m.match_compat_model(rep3, models)
+        self.assertIsNone(entry3)
+        plan3 = m.build_hardware_plan(rep3, entry3, {})
+        self.assertEqual(plan3["mode"], "safe")
+        self.assertTrue(plan3["manual_needed"])
+        self.assertFalse(plan3["caps"]["fan_curve"])
+        plan4 = m.build_hardware_plan(rep3, entry3, {
+            "ec_family": "uniwill", "confirm_ec": True,
+            "chassis": "GM5AGXX",
+        })
+        self.assertEqual(plan4["mode"], "experimental")
+        self.assertTrue(plan4["manual_override"])
+        self.assertTrue(plan4["caps"]["fan_curve"])
+        self.assertTrue(plan4["caps"]["charge_limit"])
+        self.assertEqual(plan4["chassis"], "GM5AGXX")
+
+        # Bilinen catismali model tuxedo_keyboard yuklemez.
+        t5 = self._probe_report(True)
+        t5["dmi"]["product_name"] = "TULPAR T5 V21.4"
+        entry5 = m.match_compat_model(t5, models)
+        self.assertEqual(entry5["id"], "monster-tulpar-t5-v21.4")
+        plan5 = m.build_hardware_plan(t5, entry5, {
+            "ec_family": "uniwill", "confirm_ec": True})
+        self.assertFalse(plan5["kmod_tuxedo_keyboard"])
+
+    def _pump(self, seconds=0.12):
+        end = time.time() + seconds
+        while time.time() < end:
+            QAPP.processEvents()
+            time.sleep(0.01)
+
+    def _wizard_probe_report(self, uniwill=True, product="ABRA A5 V19.3"):
+        return {
+            "schema": 1,
+            "dmi": {"sys_vendor": "MONSTER", "product_name": product,
+                    "board_name": product, "bios_version": "TEST"},
+            "backends": {
+                "uniwill": {"available": uniwill, "inou": uniwill,
+                            "acpi_call_path": True,
+                            "ecrr_test": "ok" if uniwill else "skipped",
+                            "support5": 0x20,
+                            "reason": None if uniwill else "INOU0000 bulunamadi"},
+                "clevo": {"driver_detected": not uniwill, "available": False},
+                "ecmg_tongfang": {"available": False},
+            },
+            "features": {
+                "fan": {"support": "yes" if uniwill else "no",
+                        "write_safe": uniwill, "hwmon": uniwill,
+                        "reason": None if uniwill else "Uniwill EC yok"},
+                "charge_limit": {"support": "yes" if uniwill else "no",
+                                 "write_safe": uniwill, "value": 0,
+                                 "reason": None if uniwill else "EC yok"},
+                "charge_profile": {"support": "yes" if uniwill else "no",
+                                   "write_safe": uniwill},
+                "keyboard_rgb": {"support": "yes" if uniwill else "no",
+                                 "mode": "single_zone" if uniwill else "none",
+                                 "zones": 1 if uniwill else 0,
+                                 "write_safe": uniwill, "reason": None},
+                "mode_key": {"support": "yes" if uniwill else "no",
+                             "devices": ["TUXEDO Keyboard"] if uniwill else []},
+                "extras": {k: uniwill for k in
+                           ("fn_lock", "super_key", "touchpad_toggle",
+                            "usb_powershare", "ac_auto_boot")},
+                "rapl": {"support": "yes"},
+                "cpu": {"governor": True, "epp": True, "cores": True},
+                "display_brightness": {"support": "yes"},
+                "webcam_controls": {"support": "yes"},
+                "webcam_power": {"support": "yes"},
+                "battery": {"support": "yes"},
+            },
+            "dependencies": [
+                {"name": "acpi_call", "present": True, "kind": "module",
+                 "hint": ""},
+                {"name": "uniwill-laptop", "present": uniwill, "kind": "module",
+                 "hint": "Uniwill sysfs"},
+                {"name": "tuxedo_keyboard", "present": uniwill,
+                 "kind": "module", "hint": "RGB"},
+                {"name": "v4l2-ctl", "present": True, "kind": "binary",
+                 "hint": "webcam"},
+                {"name": "nvidia", "present": True, "kind": "module",
+                 "hint": "GPU"},
+            ],
+            "questions": [],
+        }
+
+    def _install_wizard_fake_helper(self, app, report, fail_apply=False):
+        sent = []
+        def fake_send(args, title=None, cb=None):
+            sent.append(list(args))
+            if not args:
+                return
+            if args[0] == "probe" and cb:
+                cb([json.dumps(report)])
+            elif args[0] == "hardware" and args[1] == "apply" and cb:
+                if fail_apply:
+                    cb(["hardware.conf yazilamadi"])
+                else:
+                    cb(["Donanim profili kaydedildi: /etc/openmonster/hardware.conf "
+                        "(backend=uniwill, safe_mode=0)"])
+            elif args[0] == "hardware" and args[1] == "modprobe" and cb:
+                cb(["Modul yuklendi: " + (args[2] if len(args) > 2 else "?")])
+        app.helper.send = fake_send
+        return sent
+
+    def test_setup_wizard_full_flow(self):
+        app = self._make_app()
+        app.settings.pop("setup_done", None)
+        report = self._wizard_probe_report(True)
+        sent = self._install_wizard_fake_helper(app, report)
+        dlg = m.SetupWizardDialog(app)
+        dlg.show()
+        dlg._scan_timer.stop()
+        dlg.start_scan()
+        QAPP.processEvents()
+        self.assertEqual(dlg.stack.currentIndex(), 1)
+        self.assertIsNotNone(dlg.model_entry)
+        self.assertEqual(dlg.model_entry["id"], "monster-abra-a5-v19.3")
+        self.assertGreater(dlg.result_table.rowCount(), 5)
+        self.assertEqual(dlg.plan["mode"], "full")
+        self.assertFalse(dlg.plan["manual_needed"])
+        # Ileri -> dogrudan ozet (manuel sayfa atlanir)
+        dlg._go_next()
+        self.assertEqual(dlg.stack.currentIndex(), 3)
+        self.assertIn("Tam uyumlu", dlg.summary_lbl.text())
+        dlg._save_plan()
+        self.assertEqual(dlg.result(), int(m.QDialog.DialogCode.Accepted))
+        import base64 as _b64
+        apply_args = next(a for a in sent if a[:2] == ["hardware", "apply"])
+        conf = _b64.b64decode(apply_args[2]).decode("utf-8")
+        self.assertIn("backend=uniwill", conf)
+        self.assertIn("safe_mode=0", conf)
+        self.assertIn("cap_fan_curve=1", conf)
+        self.assertTrue(app.settings.get("setup_done"))
+        self.assertEqual(app.settings.get("hardware_mode"), "full")
+        with open(m.hardware_report_path(), encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertEqual(saved["plan"]["mode"], "full")
+        self.assertEqual(saved["model"]["id"], "monster-abra-a5-v19.3")
+        app.close()
+
+    def test_setup_wizard_clevo_safe_and_manual_override(self):
+        app = self._make_app()
+        # 1) Clevo: varsayilan guvenli mod
+        report = self._wizard_probe_report(False, "ABRA A7 V13.2")
+        sent = self._install_wizard_fake_helper(app, report)
+        dlg = m.SetupWizardDialog(app)
+        dlg.show()
+        dlg._scan_timer.stop()
+        dlg.start_scan()
+        QAPP.processEvents()
+        self.assertEqual(dlg.stack.currentIndex(), 1)
+        self.assertTrue(dlg.plan["manual_needed"])
+        self.assertEqual(dlg.plan["mode"], "safe")
+        dlg._go_next()
+        self.assertEqual(dlg.stack.currentIndex(), 2)  # manuel bilgi
+        dlg._go_next()
+        self.assertEqual(dlg.stack.currentIndex(), 3)
+        self.assertIn("Güvenli mod", dlg.summary_lbl.text())
+        dlg._save_plan()
+        import base64 as _b64
+        conf = _b64.b64decode(
+            next(a for a in sent if a[:2] == ["hardware", "apply"])[2]
+        ).decode("utf-8")
+        self.assertIn("safe_mode=1", conf)
+        self.assertIn("cap_fan_curve=0", conf)
+        self.assertIn("cap_charge_limit=0", conf)
+        self.assertIn("cap_extras=\n", conf)
+        dlg.deleteLater()
+        # 2) Bilinmeyen Uniwill: manuel onayla deneysel
+        report2 = self._wizard_probe_report(True, "ABRA A5 V99.9")
+        sent2 = self._install_wizard_fake_helper(app, report2)
+        dlg2 = m.SetupWizardDialog(app)
+        dlg2.show()
+        dlg2._scan_timer.stop()
+        dlg2.start_scan()
+        QAPP.processEvents()
+        dlg2._go_next()
+        self.assertEqual(dlg2.stack.currentIndex(), 2)
+        dlg2.ec_combo.setCurrentIndex(dlg2.ec_combo.findData("uniwill"))
+        dlg2.manual_ec_cb.setChecked(True)
+        dlg2.chassis_edit.setText("GM5AGXX")
+        dlg2._go_next()
+        self.assertEqual(dlg2.stack.currentIndex(), 3)
+        self.assertEqual(dlg2.plan["mode"], "experimental")
+        self.assertTrue(dlg2.plan["manual_override"])
+        self.assertIn("Deneysel", dlg2.summary_lbl.text())
+        dlg2._save_plan()
+        conf2 = _b64.b64decode(
+            next(a for a in sent2 if a[:2] == ["hardware", "apply"])[2]
+        ).decode("utf-8")
+        self.assertIn("safe_mode=0", conf2)
+        self.assertIn("manual_override=1", conf2)
+        self.assertIn("cap_fan_curve=1", conf2)
+        with open(m.hardware_report_path(), encoding="utf-8") as f:
+            self.assertEqual(json.load(f)["plan"]["chassis"], "GM5AGXX")
+        app.close()
+
+    def test_setup_wizard_safe_button_and_save_failure(self):
+        app = self._make_app()
+        report = self._wizard_probe_report(True)
+        sent = self._install_wizard_fake_helper(app, report, fail_apply=True)
+        dlg = m.SetupWizardDialog(app)
+        dlg.show()
+        dlg._scan_timer.stop()
+        dlg.start_scan()
+        QAPP.processEvents()
+        dlg._go_next()
+        self.assertEqual(dlg.stack.currentIndex(), 3)
+        dlg._save_plan()
+        self.assertIn("kaydedilemedi", dlg.summary_warn.text())
+        self.assertFalse(app.settings.get("setup_done", False))
+        # Bu kez basarili kaydet: guvenli mod butonu
+        sent2 = self._install_wizard_fake_helper(app, report)
+        dlg._save_safe()
+        self.assertEqual(dlg.result(), int(m.QDialog.DialogCode.Accepted))
+        import base64 as _b64
+        conf = _b64.b64decode(
+            next(a for a in sent2 if a[:2] == ["hardware", "apply"])[2]
+        ).decode("utf-8")
+        self.assertIn("safe_mode=1", conf)
+        self.assertIn("cap_fan_curve=0", conf)
+        app.close()
+
     def test_sidebar_order_shortcuts_and_tooltips(self):
         app = self._make_app()
         names = [b.text() for b in app.nav_group.buttons()]
@@ -573,6 +868,27 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(app._monitor_columns(), 3)
         self.assertEqual(app._monitor_bottom.direction(),
                          QBoxLayout.Direction.LeftToRight)
+        app.close()
+
+    def test_capability_banner_and_mode_key_state(self):
+        app = self._make_app()
+        models = m.load_compat_models()
+        rep_safe = self._wizard_probe_report(False, "ABRA A7 V13.2")
+        entry_safe = m.match_compat_model(rep_safe, models)
+        app._hw_plan = m.build_hardware_plan(rep_safe, entry_safe, {})
+        app._refresh_capability_ui()
+        self.assertFalse(app.compat_banner.isHidden())
+        self.assertIn("Güvenli mod", app.compat_banner.text())
+        self.assertFalse(app.mode_key_cb.isEnabled())
+        self.assertFalse(app.mode_key_cb.isChecked())
+        self.assertIn("generic", app.hw_summary.text())
+        rep_full = self._wizard_probe_report(True)
+        entry_full = m.match_compat_model(rep_full, models)
+        app._hw_plan = m.build_hardware_plan(rep_full, entry_full, {})
+        app._refresh_capability_ui()
+        self.assertTrue(app.compat_banner.isHidden())
+        self.assertTrue(app.mode_key_cb.isEnabled())
+        self.assertIn("Tam uyumlu", app.hw_summary.text())
         app.close()
 
     def test_tray_and_apply_mode_do_not_force_modes_page(self):

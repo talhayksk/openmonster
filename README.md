@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.5.1-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.6.0-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -38,6 +38,16 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   Klavyedeki gösterge (fan) tuşu da Modlar ekranındaki modları sırayla
   döndürür; Modlar sayfasındaki **Fiziksel mod tuşu** onay kutusuyla
   kapatılabilir (varsayılan açık).
+- **İlk kurulum donanım taraması (v1.6):** Uygulama ilk açılışta salt-okunur
+  bir donanım taraması yapar (`monsterctl probe --json`): DMI modeli, `INOU0000`
+  + `ECRR/ECRW` testi, `uniwill` hwmon, LED’ler, RAPL, giriş cihazları ve
+  bağımlılıklar. Algılanan özelliklere göre bir yetenek profili oluşturur;
+  model doğrulanamazsa kasa/EC ailesi kullanıcıya sorulur, “bilmiyorum” veya
+  onay verilmezse **güvenli mod** (yalnızca genel özellikler, EC yazımları kapalı)
+  uygulanır. Profil `~/.config/openmonster/hardware.json` ve
+  `/etc/openmonster/hardware.conf` içinde saklanır; sistem yeniden taranabilir.
+  Desteklenen/çalışmayan modeller için `docs/uyumluluk.md` ve
+  `/usr/share/openmonster/compat.json` kullanılır.
 - **Modlar / profiller (v2):** Modlar ekranındaki tek tıkla uygulanan kartlar:
   Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
   Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
@@ -156,7 +166,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.5.1-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.6.0-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -170,7 +180,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.5.1-1_amd64.deb
+sudo apt install ./openmonster_1.6.0-1_amd64.deb
 openmonster
 ```
 
@@ -184,7 +194,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.5.1-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.6.0-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -194,8 +204,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.5.1-portable-x86_64.tar.gz
-cd openmonster-1.5.1-portable
+tar -xzf openmonster-1.6.0-portable-x86_64.tar.gz
+cd openmonster-1.6.0-portable
 sudo ./install.sh
 openmonster
 ```
@@ -239,8 +249,8 @@ menüde `Güncelleme •` olarak işaretlenir.
 ### Gereksinimler
 
 - Python 3 + PyQt6
-- `acpi_call` çekirdek modülü (fan/batarya EC erişimi)
-- `uniwill-laptop` çekirdek modülü (`force=1`)
+- `acpi_call` çekirdek modülü (fan/batarya EC erişimi ve salt-okunur tarama)
+- `uniwill-laptop` çekirdek modülü (`force=1`; ilk kurulum onayından sonra yüklenir)
 - NVIDIA istatistikleri için NVIDIA sürücüsü (isteğe bağlı)
 - Webcam görüntü ayarları için `v4l2-ctl` / `v4l-utils` (isteğe bağlı)
 - GitHub güncellemeleri için internet erişimi ve `pkexec` (PolicyKit)
@@ -318,6 +328,9 @@ sudo monsterctl autoprofile              # servis olarak sürekli çalış
 
 ```bash
 sudo monsterctl status                # sabit rapor: sıcaklık, fan, batarya, PL
+sudo monsterctl probe --json           # salt-okunur donanım/yetenek taraması
+monsterctl hardware status            # kayıtlı yetenek profili
+./tests/test_probe.py                 # fixture tabanlı probe testleri
 sudo monsterctl fan <0-100> [--fan main|secondary|both]
 sudo monsterctl fan dump              # EC fan tablosunu göster
 sudo monsterctl fan diag              # EC teşhis (mod/flag/register)
@@ -381,6 +394,11 @@ monsterctl helper                     # GUI root yardımcısı (doğrudan kullan
   kapatılabilir; varsayılan açıktır ve tercih `settings.json` içinde saklanır.
   KDE’de TUXEDO Control Center’ın `Meta+Alt+F6` kısayolu bu tuşla çakışırsa
   OpenMonster açılışta bu kısayolu devre dışı bırakır.
+- **Donanım yetenek profili:** İlk kurulum taraması sonucunda
+  `/etc/openmonster/hardware.conf` yazılır. Desteklenmeyen veya doğrulanmamış
+  donanımda fan/batarya/ekstra/RGB yazımları güvenli modda kapalı kalır; servis
+  yalnızca genel CPU/RAPL/ekran/webcam ayarlarını uygular. Ayrıntı:
+  `docs/uyumluluk.md`, `monsterctl probe --json`, `monsterctl hardware status`.
 
 ## Paket üretme
 
