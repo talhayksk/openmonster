@@ -89,10 +89,12 @@ class GuiModeTests(unittest.TestCase):
         self.assertTrue(os.path.exists(m.PROFILES_FILE + ".v1.bak"))
         self.assertEqual(app.mode_store["schema"], 2)
         self.assertEqual(app.mode_store["active"], "u:last-v1")
-        for want in ("auto", "u:last-v1", "builtin:balanced",
+        for want in ("u:last-v1", "builtin:balanced",
                      "builtin:performance", "builtin:gaming",
                      "builtin:eco", "builtin:office", "builtin:turbo"):
             self.assertIn(want, app.mode_cards)
+        self.assertTrue(hasattr(app, "auto_banner"))
+        self.assertEqual(app.mode_store["active"], "u:last-v1")
         self.assertEqual(app.profile_lbl.text(), "Son ayarlar")
         self.assertEqual(app.fan_slider.value(), 55)
         self.assertEqual((app.pl1_spin.value(), app.pl2_spin.value(),
@@ -171,7 +173,7 @@ class GuiModeTests(unittest.TestCase):
             json.dump(st, f)
         app._refresh_mode_ui()
         self.assertEqual(app.profile_lbl.text(), "Otomatik → Dengeli")
-        self.assertEqual(app.mode_cards["auto"][0].property("active"), "true")
+        self.assertEqual(app.auto_banner.property("active"), "true")
         self.assertEqual(
             app.mode_cards["builtin:balanced"][0].property("resolved"), "true")
         # Otomatikten çıkınca son manuel moda döner.
@@ -379,10 +381,23 @@ class GuiModeTests(unittest.TestCase):
         self.assertIn("active=u:cccccccc", text)
         self.assertIn("mode_", text)
         self.assertIn("mode_10_touchpad_toggle=0", text)
+        # Önizleme çipi her iki sayfada amber kutu içinde görünür.
+        for box, lbl, btn in (
+                (app.modes_preview_box, app.modes_preview_lbl,
+                 app.preview_stop_btn),
+                (app.monitor_preview_box, app.monitor_preview_lbl,
+                 app.monitor_preview_stop)):
+            self.assertFalse(box.isHidden())
+            self.assertEqual(box.objectName(), "previewBox")
+            self.assertIn("Önizleme", lbl.text())
+            self.assertIn("kalan", lbl.text())
+            self.assertEqual(btn.text(), "Bitir")
         app.helper.sent.clear()
         app._clear_mode_preview()
         self.assertFalse(app._preview_active)
         self.assertEqual(app.helper.sent[0][0], ["preview", "clear"])
+        self.assertTrue(app.modes_preview_box.isHidden())
+        self.assertTrue(app.monitor_preview_box.isHidden())
         app.close()
 
 
@@ -401,6 +416,184 @@ class GuiModeTests(unittest.TestCase):
         self.assertIn("Fan", dlg.summary_lbl.text())
         self.assertTrue(dlg._validate())
         dlg.close()
+        app.close()
+
+
+    def test_modes_page_onboarding_and_page_migration(self):
+        # Eski last_page=0 (İzleme) -> yeni düzende 1'e (İzleme) taşınır.
+        with open(m.SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump({"last_page": 0, "manual_mode": True}, f)
+        app = self._make_app()
+        self.assertEqual(app.settings.get("page_layout"), 2)
+        self.assertEqual(app.settings.get("last_page"), 1)
+        self.assertEqual(app.stack.currentIndex(), 0)  # ilk açılış Modlar
+        self.assertEqual(app.page_title.text(), "Modlar")
+        # Sayfadan ayrılınca onboarding tamamlanır ve hedef sayfa kaydedilir.
+        app._go(1)
+        self.assertTrue(app.settings.get("modes_onboarded"))
+        self.assertEqual(app.settings.get("last_page"), 1)
+        self.assertEqual(app.page_title.text(), "İzleme")
+        self.assertTrue(app.monitor_mode_btn.text().startswith("Mod: "))
+        # Sonraki açılışta son sayfa açılır (Modlar zorla açılmaz).
+        app.close()
+        app2 = self._make_app()
+        self.assertEqual(app2.stack.currentIndex(), 1)
+        self.assertEqual(app2.page_title.text(), "İzleme")
+        self.assertEqual(app2.ctl_tabs.count(), 4)
+        self.assertEqual(app2.sys_tabs.count(), 4)
+        app2.close()
+
+    def test_sidebar_order_shortcuts_and_tooltips(self):
+        app = self._make_app()
+        names = [b.text() for b in app.nav_group.buttons()]
+        self.assertEqual(names, ["Modlar", "İzleme", "Kontroller", "Sistem",
+                                 "Temizlik", "Güncelleme", "Çıktı"])
+        self.assertEqual(app.nav_group.checkedId(), 0)
+        for i, btn in enumerate(app.nav_group.buttons()):
+            tip = btn.toolTip()
+            self.assertIn(f"Ctrl+{i + 1}", tip)
+            self.assertIn("Ctrl+Alt+sayı mod uygular", tip)
+        # 7 sayfa kısayolu + F5 + Ctrl+Q
+        self.assertEqual(len(app._shortcuts), 9)
+        app._go(5)
+        self.assertEqual(app.page_title.text(), "Güncelleme")
+        self.assertEqual(app.stack.currentIndex(), 5)
+        app.close()
+
+    def test_responsive_mode_grid_columns(self):
+        app = self._make_app()
+        app.show()
+        QAPP.processEvents()
+        for width, cols in ((1280, 3), (1080, 2), (700, 1)):
+            app.resize(width, 720)
+            QAPP.processEvents()
+            app._layout_mode_cards()
+            self.assertEqual(app._mode_grid_columns(), cols)
+            self.assertEqual(app.mode_grid_cols, cols)
+            positions = []
+            for w in app.mode_card_widgets[:5]:
+                idx = app.mode_grid.indexOf(w)
+                self.assertGreaterEqual(idx, 0)
+                row, col, _rs, _cs = app.mode_grid.getItemPosition(idx)
+                positions.append((row, col))
+            self.assertEqual(
+                positions,
+                [(i // cols, i % cols) for i in range(len(positions))])
+        # "+ Yeni mod" kartı ızgaranın sonunda ve başlıkta da düğme var.
+        self.assertEqual(app.mode_add_btn.objectName(), "modeAddCard")
+        self.assertIs(app.mode_card_widgets[-1], app.mode_add_btn)
+        self.assertEqual(app.mode_new_btn.text(), "＋ Yeni mod")
+        # Aynı boy: kesikli "+ Yeni mod" kartı diğer kartlarla eşit yükseklikte.
+        app.resize(1280, 860)
+        QAPP.processEvents()
+        app._layout_mode_cards()
+        QAPP.processEvents()
+        self.assertEqual(app.mode_add_btn.height(), 104)
+        self.assertEqual(app.mode_cards["builtin:balanced"][0].height(), 104)
+        self.assertIn("font-weight: 600",
+                      app.mode_cards["builtin:balanced"][0].title_lbl.styleSheet())
+        # 1280'de durum çubuğu ipucu görünür, 700'de gizlenir (kırpılma yok).
+        self.assertIn("Ctrl+Alt+1–9", app.mode_status_lbl.text())
+        app.resize(700, 720)
+        QAPP.processEvents()
+        self.assertNotIn("Ctrl+Alt+1–9", app.mode_status_lbl.text())
+        app.close()
+
+    def test_mode_card_keyboard_menu_and_focus_after_apply(self):
+        from PyQt6.QtCore import QEvent, QPoint, Qt
+        from PyQt6.QtGui import QKeyEvent
+        app = self._make_app()
+        app.show()
+        app._go(0)
+        QAPP.processEvents()
+        card, _mode = app.mode_cards["builtin:gaming"]
+        self.assertEqual(card.focusPolicy(), Qt.FocusPolicy.StrongFocus)
+        self.assertEqual(card.menu_btn.size().width(), 32)
+        self.assertEqual(card.menu_btn.size().height(), 32)
+        card.setFocus()
+        QAPP.processEvents()
+        self.assertIs(QAPP.focusWidget(), card)
+
+        calls = []
+        card._apply_cb = lambda: calls.append("apply")
+        card._menu_cb = lambda: calls.append("menu")
+
+        def send(key, mods=Qt.KeyboardModifier.NoModifier):
+            QApplication.sendEvent(
+                card, QKeyEvent(QEvent.Type.KeyPress, key, mods))
+
+        send(Qt.Key.Key_Return)
+        send(Qt.Key.Key_Space)
+        send(Qt.Key.Key_Menu)
+        send(Qt.Key.Key_F10, Qt.KeyboardModifier.ShiftModifier)
+        self.assertEqual(calls, ["apply", "apply", "menu", "menu"])
+
+        # Uygula sonrası kart yeniden kurulsa da odak aynı kartta kalır.
+        app.select_mode("builtin:gaming")
+        QAPP.processEvents()
+        new_card, _mode = app.mode_cards["builtin:gaming"]
+        self.assertIsNot(new_card, card)
+        self.assertIs(QAPP.focusWidget(), new_card)
+        self.assertEqual(new_card.property("active"), "true")
+        # Banner'dan Otomatik seçilince odak banner içindeki etkin kontrolde kalır.
+        app.select_mode("builtin:gaming")
+        QAPP.processEvents()
+        app.auto_select_btn.setFocus()
+        QAPP.processEvents()
+        app.select_mode("auto")
+        QAPP.processEvents()
+        self.assertIs(QAPP.focusWidget(), app.auto_rules_btn)
+        self.assertEqual(app.auto_banner.property("active"), "true")
+        app.close()
+
+    def test_monitor_responsive_columns_chip_and_no_clipping(self):
+        from PyQt6.QtCore import QPoint
+        from PyQt6.QtWidgets import QBoxLayout
+        app = self._make_app()
+        app.show()
+        app._go(1)
+        QAPP.processEvents()
+        self.assertEqual(app.monitor_mode_btn.height(), 44)
+        self.assertGreaterEqual(app.monitor_mode_btn.height(), 44)
+        self.assertLessEqual(app.monitor_mode_btn.height(), 48)
+        self.assertEqual(app.monitor_mode_menu_btn.height(), 44)
+        self.assertEqual(app.monitor_mode_menu_btn.width(), 40)
+        app.resize(700, 720)
+        QAPP.processEvents()
+        self.assertEqual(app._monitor_columns(), 2)
+        self.assertEqual(app._monitor_bottom.direction(),
+                         QBoxLayout.Direction.TopToBottom)
+        for card in app._monitor_gauge_cards:
+            right = card.mapTo(app.monitor_content,
+                               QPoint(card.width(), 0)).x()
+            self.assertLessEqual(right, app.monitor_content.width() + 1)
+        # Batarya ve güç kartı dikeyde yer alır, yatayda kırpılmaz.
+        app.resize(1080, 700)
+        QAPP.processEvents()
+        self.assertEqual(app._monitor_columns(), 3)
+        self.assertEqual(app._monitor_bottom.direction(),
+                         QBoxLayout.Direction.LeftToRight)
+        app.close()
+
+    def test_tray_and_apply_mode_do_not_force_modes_page(self):
+        with open(m.SETTINGS_FILE, "w", encoding="utf-8") as f:
+            json.dump({"last_page": 0, "manual_mode": True}, f)
+        app = m.Main(start_hidden=True)
+        for name in ("timer", "_curve_timer", "_toast_timer", "_auto_timer"):
+            t = getattr(app, name, None)
+            if t is not None:
+                t.stop()
+        app.helper.kill()
+        app.helper = FakeHelper()
+        app._service_active_now = lambda: False
+        # Eski last_page=0 -> 1 (İzleme); tepsi açılışı Modlar'a zorlamaz.
+        self.assertEqual(app.stack.currentIndex(), 1)
+        self.assertEqual(app.page_title.text(), "İzleme")
+        self.assertFalse(app.settings.get("modes_onboarded", False))
+        # --apply-mode da sayfayı değiştirmez ve onboarding'i zorlamaz.
+        app.select_mode("builtin:gaming")
+        self.assertEqual(app.stack.currentIndex(), 1)
+        self.assertEqual(app.page_title.text(), "İzleme")
         app.close()
 
 if __name__ == "__main__":

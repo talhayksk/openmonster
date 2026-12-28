@@ -14,7 +14,7 @@ python3 -m py_compile gui/monstergui.py gui/modes.py
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.4\.2'
+echo "$ver" | grep -q 'v1\.5\.0'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true
@@ -66,10 +66,12 @@ names = {n.name for n in ast.walk(tree) if isinstance(n, (ast.FunctionDef, ast.C
 for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
              "game_running_py", "run_doctor", "disable_tcc",
              "select_mode", "_refresh_mode_ui", "_rebuild_mode_cards",
-             "_mode_strip", "_open_mode_editor", "_copy_mode",
+             "_open_mode_editor", "_copy_mode",
              "_delete_mode", "_reset_mode", "_extras_card",
              "_preview_mode_candidate", "_clear_mode_preview",
-             "_rebuild_mode_shortcuts", "ModeEditorDialog",
+             "_rebuild_mode_shortcuts", "_page_modes",
+             "_layout_mode_cards", "_show_monitor_mode_menu",
+             "_open_modes_page", "ModeEditorDialog",
              "_restore_ui_from_last_settings",
              "reset_fan", "reset_kbd", "reset_battery",
              "reset_power_limits", "reset_cpu", "reset_display",

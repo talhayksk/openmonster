@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.4.2
+Version:        1.5.0
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -92,6 +92,15 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.5.0-1
+- Add dedicated Modlar screen as first sidebar item (Ctrl+1) with
+  onboarding-only first launch, responsive 3/2/1-column card grid,
+  full-width automatic rules banner, active/resolved badges and
+  persistent status/preview bar; remember last page with migration.
+- Monitor page gets compact active-mode chip + quick switch menu;
+  battery and power cards are visible on first screen again.
+- Sidebar 7 pages with Ctrl+1..7; mode shortcuts remain Ctrl+Alt+1..9.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.4.2-1
 - Redesign Controls and System pages with icon tabs (Cooling,
   Performance, Lights & Display, Battery; Storage, Webcam, Extras,

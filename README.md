@@ -7,7 +7,7 @@
 Fan eğrisi · klavye RGB · webcam · batarya limiti · CPU güç limitleri · GitHub güncellemeleri</p>
 
 <p align="center">
-  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.4.2-4f8cff">
+  <img alt="sürüm" src="https://img.shields.io/badge/sürüm-1.5.0-4f8cff">
   <img alt="lisans" src="https://img.shields.io/badge/lisans-GPL--3.0--or--later-34d399">
   <img alt="platform" src="https://img.shields.io/badge/platform-Linux-4f8cff">
 </p>
@@ -25,7 +25,17 @@ yazılmış açık kaynak bir kontrol merkezidir. Gerçek donanım (EC/BIOS) üz
   fan devri ve duty; RAM; disk sağlığı/sıcaklığı/okuma-yazma; batarya; PL1/PL2/PL4.
 - **Fan kontrolü:** EC universal fan tablosu (`0x0F00..0x0F5F`) + doğrudan
   `0x1804` / `0x1809` yazımı. CPU/GPU fanını ayrı ayrı veya birlikte sürme.
-- **Modlar / profiller (v2):** Ana sayfada tek tıkla uygulanan mod kartları:
+- **Modlar ekranı (v1.5):** Kenar çubuğunun ilk öğesi **Modlar** (`Ctrl+1`);
+  uygulama yalnızca ilk açılışta bu ekranla başlar, sonraki açılışlarda son
+  kullanılan sayfa açılır. Otomatik mod kuralları üstte geniş banner kartında,
+  modlar ise ekran genişliğine göre **3 / 2 / 1 sütunlu duyarlı ızgarada**
+  gösterilir (1280 px’te 3, 1080 px’te 2 sütun). Kartlarda simge, ad, özet,
+  `⋯` menüsü, “Uygula” düğmesi, “● Aktif” ve “Otomatik seçimi” rozetleri
+  bulunur. İzleme sayfasında yalnızca kompakt etkin mod çipi ve hızlı geçiş
+  menüsü kalır; batarya ve güç kartları ilk görünüme girer. Sayfa kısayolları
+  `Ctrl+1..7`, mod kısayolları `Ctrl+Alt+1..9`’dur (masaüstü ortamı bu
+  kombinasyonu kullanabilir; çakışırsa Modlar ekranından tıklayarak seçin).
+- **Modlar / profiller (v2):** Modlar ekranındaki tek tıkla uygulanan kartlar:
   Güç Tasarrufu, Ofis, Dengeli, Performans, Eğlence, Yazılımcı, Oyun, En Yüksek
   Performans (Turbo) ve Otomatik. Her mod fan (EC otomatik / eğri / sabit),
   güç limitleri (PL1/PL2/PL4 ayrı ayrı), CPU governor/EPP/frekans/çekirdek,
@@ -143,7 +153,7 @@ systemd servisini (`monster-ctrl-profile.service`) kurar.
 ### Arch Linux / CachyOS (pacman)
 
 ```bash
-sudo pacman -U openmonster-1.4.2-1-x86_64.pkg.tar.zst
+sudo pacman -U openmonster-1.5.0-1-x86_64.pkg.tar.zst
 openmonster
 ```
 
@@ -157,7 +167,7 @@ yay -S openmonster        # veya paru -S openmonster
 ### Debian / Ubuntu (.deb)
 
 ```bash
-sudo apt install ./openmonster_1.4.2-1_amd64.deb
+sudo apt install ./openmonster_1.5.0-1_amd64.deb
 openmonster
 ```
 
@@ -171,7 +181,7 @@ sudo apt -f install
 ### Fedora / RPM tabanlı dağıtımlar (.rpm)
 
 ```bash
-sudo dnf install ./openmonster-1.4.2-1.fc41.x86_64.rpm
+sudo dnf install ./openmonster-1.5.0-1.fc41.x86_64.rpm
 openmonster
 ```
 
@@ -181,8 +191,8 @@ genellikle RPM Fusion'dan gelir; paket bunları yalnızca önerir, zorunlu tutma
 ### Diğer dağıtımlar (portable arşiv)
 
 ```bash
-tar -xzf openmonster-1.4.2-portable-x86_64.tar.gz
-cd openmonster-1.4.2-portable
+tar -xzf openmonster-1.5.0-portable-x86_64.tar.gz
+cd openmonster-1.5.0-portable
 sudo ./install.sh
 openmonster
 ```

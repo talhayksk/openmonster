@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.4.2 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.5.0 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -38,7 +38,7 @@ from PyQt6.QtNetwork import (
 )
 from PyQt6.QtWidgets import (
     QApplication, QMainWindow, QWidget, QFrame, QLabel, QPushButton,
-    QVBoxLayout, QHBoxLayout, QGridLayout, QStackedWidget, QSlider,
+    QVBoxLayout, QHBoxLayout, QBoxLayout, QGridLayout, QStackedWidget, QSlider,
     QSpinBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QColorDialog,
     QScrollArea, QComboBox, QCheckBox, QSystemTrayIcon, QMenu, QDialog,
     QLineEdit, QFormLayout, QDialogButtonBox, QMessageBox, QTabWidget,
@@ -56,7 +56,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.4.2"
+APP_VERSION = "1.5.0"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -129,7 +129,7 @@ def app_icon():
     return QIcon.fromTheme(APP_ID)
 
 
-NAV_ICON_KINDS = ("monitor", "controls", "system", "cleanup", "update", "log")
+NAV_ICON_KINDS = ("modes", "monitor", "controls", "system", "cleanup", "update", "log")
 
 
 def nav_icon(kind, color="#8b98ab"):
@@ -177,6 +177,11 @@ def nav_icon(kind, color="#8b98ab"):
         p.drawLine(12, 8, 12, 15)
         p.drawLine(9, 12, 12, 15)
         p.drawLine(12, 15, 15, 12)
+    elif kind == "modes":
+        p.drawRoundedRect(QRectF(3, 4, 18, 6), 1.5, 1.5)
+        p.drawRoundedRect(QRectF(3, 12.5, 18, 6), 1.5, 1.5)
+        p.drawLine(6, 7, 11, 7)
+        p.drawLine(6, 15, 14, 15)
     elif kind == "log":
         p.drawRoundedRect(3, 4, 18, 16, 2, 2)
         p.drawLine(7, 9, 10, 12)
@@ -2298,6 +2303,110 @@ QPushButton#modeCard[active="true"] {{
 QPushButton#modeCard[resolved="true"] {{
     border: 1px solid {C_OK};
 }}
+QFrame#modeCardBox {{
+    background: #101722;
+    border: 1px solid {C_BORDER};
+    border-radius: 12px;
+}}
+QFrame#modeCardBox:hover {{
+    background: #141d2c;
+    border-color: #2f4f7f;
+}}
+QFrame#modeCardBox[active="true"] {{
+    background: #16233a;
+    border: 2px solid {C_ACCENT};
+    border-left: 4px solid {C_ACCENT};
+}}
+QFrame#modeCardBox[resolved="true"] {{
+    border: 2px solid {C_OK};
+}}
+QFrame#modeCardBox:focus {{
+    border: 2px solid #9cc2ff;
+}}
+QLabel#modeBadge {{
+    color: #9cc2ff;
+    background: rgba(79, 140, 255, 0.12);
+    border: 1px solid rgba(79, 140, 255, 0.35);
+    border-radius: 8px;
+    padding: 2px 8px;
+    font-size: 11px;
+    font-weight: 600;
+}}
+QPushButton#modeApply {{
+    background: #141d2c;
+    color: {C_TEXT};
+    border: 1px solid #2b3950;
+    border-radius: 7px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#modeApply:hover {{ background: #1b2638; border-color: {C_ACCENT}; }}
+QPushButton#modeApply:focus {{ border: 2px solid #9cc2ff; }}
+QPushButton#modeApply:disabled {{ background: #0d121b; color: #63718a; border-color: #1e2736; }}
+QPushButton#modeAddCard {{
+    background: transparent;
+    color: {C_MUTED};
+    border: 1px dashed #2b3950;
+    border-radius: 12px;
+    padding: 10px 14px;
+    text-align: left;
+    font-weight: 600;
+}}
+QPushButton#modeAddCard:hover {{ background: #141d2c; color: {C_TEXT}; border-color: {C_ACCENT}; }}
+QPushButton#modeAddCard:focus {{ border: 2px solid #9cc2ff; }}
+QFrame#autoBanner {{
+    background: #101722;
+    border: 1px solid {C_BORDER};
+    border-radius: 14px;
+}}
+QFrame#autoBanner[active="true"] {{
+    background: #16233a;
+    border: 2px solid {C_ACCENT};
+}}
+QPushButton#modeChip {{
+    text-align: left;
+    background: #16233a;
+    color: {C_TEXT};
+    border: 1px solid #2f4f7f;
+    border-radius: 10px;
+    padding: 6px 12px;
+    font-weight: 600;
+}}
+QPushButton#modeChip:hover {{ background: #1b2c49; border-color: {C_ACCENT}; }}
+QPushButton#modeChip:focus {{ border: 2px solid #9cc2ff; }}
+QFrame#modeStatusBar {{
+    background: #0d131d;
+    border: 1px solid {C_BORDER};
+    border-radius: 10px;
+}}
+QLabel#modeStatusText {{
+    color: #a9b8cf;
+    font-size: 12px;
+}}
+QFrame#previewBox {{
+    background: rgba(251, 191, 36, 0.10);
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    border-radius: 10px;
+}}
+QLabel#previewText {{
+    color: {C_WARN};
+    background: transparent;
+    border: none;
+    font-size: 12px;
+    font-weight: 600;
+}}
+QPushButton#previewStop {{
+    background: transparent;
+    color: {C_WARN};
+    border: 1px solid rgba(251, 191, 36, 0.45);
+    border-radius: 7px;
+    padding: 2px 10px;
+    font-size: 12px;
+    font-weight: 700;
+}}
+QPushButton#previewStop:hover {{ background: rgba(251, 191, 36, 0.16); }}
+QPushButton#previewStop:focus {{ border: 2px solid #9cc2ff; }}
 QScrollArea#modeStrip {{
     background: transparent;
     border: none;
@@ -2724,6 +2833,116 @@ class Card(QFrame):
         self.setObjectName("card")
 
 
+class ModeCard(Card):
+    """Dikey mod kartı: ikon, ad, özet, ⋯ menüsü ve Uygula düğmesi."""
+
+    def __init__(self, mode, parent=None):
+        super().__init__(parent)
+        self.mode = mode
+        self._apply_cb = None
+        self._menu_cb = None
+        self.setObjectName("modeCardBox")
+        self.setMinimumHeight(104)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        self.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        self.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(14, 12, 10, 10)
+        lay.setSpacing(8)
+        top = QHBoxLayout()
+        top.setSpacing(10)
+        self.icon_lbl = QLabel()
+        self.icon_lbl.setFixedSize(28, 28)
+        self.icon_lbl.setPixmap(mode_color_icon(
+            mode.get("color", C_ACCENT), mode.get("icon", "custom"), 28).pixmap(28, 28))
+        top.addWidget(self.icon_lbl, 0, Qt.AlignmentFlag.AlignTop)
+        tv = QVBoxLayout()
+        tv.setSpacing(2)
+        self.title_lbl = QLabel(mode.get("name", "Mod"))
+        self.title_lbl.setTextFormat(Qt.TextFormat.PlainText)
+        self.title_lbl.setStyleSheet("font-size: 15px; font-weight: 600;")
+        self.summary_lbl = QLabel()
+        self.summary_lbl.setObjectName("muted")
+        self.summary_lbl.setWordWrap(True)
+        tv.addWidget(self.title_lbl)
+        tv.addWidget(self.summary_lbl)
+        top.addLayout(tv, 1)
+        self.menu_btn = QPushButton("⋯")
+        self.menu_btn.setObjectName("cardMenu")
+        self.menu_btn.setFixedSize(32, 32)
+        self.menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.menu_btn.setToolTip("Mod menüsü: düzenle, kopyala, sil")
+        self.menu_btn.setAccessibleName(f"Mod menüsü: {mode.get('name', 'Mod')}")
+        top.addWidget(self.menu_btn, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(top)
+        bot = QHBoxLayout()
+        bot.setSpacing(8)
+        self.badge_lbl = QLabel()
+        self.badge_lbl.setObjectName("modeBadge")
+        self.badge_lbl.hide()
+        bot.addWidget(self.badge_lbl)
+        bot.addStretch()
+        self.apply_btn = QPushButton("Uygula")
+        self.apply_btn.setObjectName("modeApply")
+        self.apply_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.apply_btn.setAccessibleName(f"{mode.get('name', 'Mod')} modunu uygula")
+        bot.addWidget(self.apply_btn)
+        lay.addLayout(bot)
+
+    def update_state(self, active, resolved, summary_text):
+        self.summary_lbl.setText(summary_text)
+        if active:
+            self.badge_lbl.setText("● Aktif")
+            self.badge_lbl.show()
+        elif resolved:
+            self.badge_lbl.setText("Otomatik seçimi")
+            self.badge_lbl.show()
+        else:
+            self.badge_lbl.hide()
+        self.apply_btn.setText("Aktif" if active else "Uygula")
+        self.apply_btn.setAccessibleName(
+            (f"{self.mode.get('name', 'Mod')} modunu yeniden uygula" if active
+             else f"{self.mode.get('name', 'Mod')} modunu uygula"))
+        self.setProperty("active", "true" if active else "false")
+        self.setProperty("resolved", "true" if resolved else "false")
+        self.style().unpolish(self)
+        self.style().polish(self)
+        self.update()
+        desc = f"{summary_text}."
+        if active:
+            desc += " Şu an seçili."
+        if resolved:
+            desc += " Otomatik mod tarafından seçiliyor."
+        desc += " Menü için ⋯ düğmesini veya sağ tıkı kullanın."
+        self.setAccessibleName(
+            f"Mod: {self.mode.get('name', 'Mod')}" + (", aktif" if active else ""))
+        self.setAccessibleDescription(desc)
+
+    def mouseReleaseEvent(self, ev):
+        if ev.button() == Qt.MouseButton.LeftButton and self._apply_cb:
+            child = self.childAt(ev.position().toPoint())
+            if not isinstance(child, QPushButton):
+                self._apply_cb()
+        super().mouseReleaseEvent(ev)
+
+    def keyPressEvent(self, ev):
+        key = ev.key()
+        if key in (Qt.Key.Key_Return, Qt.Key.Key_Enter, Qt.Key.Key_Space):
+            if self._apply_cb:
+                self._apply_cb()
+            ev.accept()
+            return
+        if (key == Qt.Key.Key_Menu
+                or (key == Qt.Key.Key_F10
+                    and ev.modifiers() & Qt.KeyboardModifier.ShiftModifier)):
+            if self._menu_cb:
+                self._menu_cb()
+            ev.accept()
+            return
+        super().keyPressEvent(ev)
+
+
 class CameraPreview(QLabel):
     """Sabit yükseklikte kamera önizlemesi.
 
@@ -2841,16 +3060,26 @@ class Helper(QProcess):
 
 
 class Main(QMainWindow):
+    def _prepare_page_layout(self):
+        if _safe_int(self.settings.get("page_layout", 0), 0, 99, 0) < 2:
+            if "last_page" in self.settings:
+                old = _safe_int(self.settings.get("last_page", 0), 0, 5, 0)
+                self.settings["last_page"] = old + 1
+            self.settings["page_layout"] = 2
+            self.settings.setdefault("modes_onboarded", False)
+            save_settings(self.settings)
+
     def __init__(self, start_hidden=False):
         super().__init__()
         self.setWindowTitle("Monster Kontrol Merkezi")
         self.setWindowIcon(app_icon())
         QApplication.instance().setWindowIcon(app_icon())
         self.resize(1080, 700)
-        self.setMinimumSize(880, 580)
+        self.setMinimumSize(680, 560)
         self.helper = Helper(self)
         self.start_hidden = start_hidden
         self.settings = load_settings()
+        self._prepare_page_layout()
         self.mode_caps = mode_caps_now()
         self.mode_store = modelib.load_store(PROFILES_FILE, self.settings,
                                              self.mode_caps)
@@ -2934,9 +3163,9 @@ class Main(QMainWindow):
         head = QHBoxLayout()
         titles = QVBoxLayout()
         titles.setSpacing(0)
-        self.page_title = QLabel("İzleme")
+        self.page_title = QLabel("Modlar")
         self.page_title.setObjectName("pageTitle")
-        self.page_sub = QLabel("Canlı durum — 2 saniyede bir yenilenir")
+        self.page_sub = QLabel("Mod kartları — tek tıkla uygula")
         self.page_sub.setObjectName("pageSub")
         titles.addWidget(self.page_title)
         titles.addWidget(self.page_sub)
@@ -2944,7 +3173,7 @@ class Main(QMainWindow):
         head.addStretch()
         self.profile_lbl = QLabel("Mod: —")
         self.profile_lbl.setObjectName("pillInfo")
-        self.profile_lbl.setToolTip("Etkin mod; İzleme sayfasındaki kartlardan değiştirebilirsiniz.")
+        self.profile_lbl.setToolTip("Etkin mod; Modlar sayfasından değiştirebilirsiniz.")
         head.addWidget(self.profile_lbl)
         self.pill = QLabel("● Root pasif")
         self.pill.setObjectName("pillBad")
@@ -2958,6 +3187,7 @@ class Main(QMainWindow):
         bl.addLayout(head)
 
         self.stack = QStackedWidget()
+        self.stack.addWidget(self._page_modes())
         self.stack.addWidget(self._page_monitor())
         self.stack.addWidget(self._page_controls())
         self.stack.addWidget(self._page_system())
@@ -2976,13 +3206,22 @@ class Main(QMainWindow):
         self._init_shortcuts()
         env_page = os.environ.get("MONSTER_GUI_PAGE")
         if env_page is not None:
-            start = _safe_int(env_page, 0, 5, 0)
+            start = _safe_int(env_page, 0, 6, 0)
+        elif (not start_hidden
+              and not self.settings.get("modes_onboarded", False)):
+            start = 0
         else:
-            start = _safe_int(self.settings.get("last_page", 0), 0, 5, 0)
+            start = _safe_int(self.settings.get("last_page", 1), 0, 6, 1)
+        self._skip_initial_page_save = bool(
+            start == 0 and not start_hidden
+            and not self.settings.get("modes_onboarded", False))
         btn = self.nav_group.button(start)
         if btn:
             btn.setChecked(True)
+        self._initial_nav = True
         self._go(start)
+        self._initial_nav = False
+        self._skip_initial_page_save = False
         self.timer = QTimer(self)
         self.timer.timeout.connect(self.refresh)
         self.timer.start(2000)
@@ -3044,6 +3283,17 @@ class Main(QMainWindow):
         super().resizeEvent(ev)
         if getattr(self, "toast_lbl", None) and self.toast_lbl.isVisible():
             self._place_toast()
+        if hasattr(self, "mode_grid"):
+            self._layout_mode_cards()
+        if hasattr(self, "_monitor_grid"):
+            self._layout_monitor_cards()
+        if hasattr(self, "page_sub"):
+            self.page_sub.setVisible(self.width() >= 820)
+        hint_wide = self.width() >= 900
+        if (hasattr(self, "mode_status_lbl")
+                and getattr(self, "_status_hint_wide", None) != hint_wide):
+            self._status_hint_wide = hint_wide
+            self._refresh_mode_ui()
 
     # ---------- sistem tepsisi (arka plan) ----------
     def _init_tray(self):
@@ -3143,6 +3393,7 @@ class Main(QMainWindow):
         self.tray_summary_action.setEnabled(False)
         m.addSeparator()
         m.addAction("Kontrol merkezini aç", self.show_window)
+        m.addAction("Modlar ekranı", self._open_modes_page)
         m.addAction("Root bağlantısını kur / yenile", self.helper.start_job)
         m.addSeparator()
 
@@ -3227,10 +3478,10 @@ class Main(QMainWindow):
 
     def _open_update_page(self):
         self.show_window()
-        btn = self.nav_group.button(4)
+        btn = self.nav_group.button(5)
         if btn:
             btn.setChecked(True)
-        self._go(4)
+        self._go(5)
 
     def _toggle_autostart(self, checked):
         if set_autostart(checked):
@@ -3623,7 +3874,7 @@ class Main(QMainWindow):
 
         self.nav_group = QButtonGroup(self)
         self.nav_group.setExclusive(True)
-        names = ["İzleme", "Kontroller", "Sistem", "Temizlik",
+        names = ["Modlar", "İzleme", "Kontroller", "Sistem", "Temizlik",
                  "Güncelleme", "Çıktı"]
         for i, name in enumerate(names):
             kind = NAV_ICON_KINDS[i]
@@ -3637,12 +3888,14 @@ class Main(QMainWindow):
             b.toggled.connect(
                 lambda checked, btn=b, k=kind:
                 btn.setIcon(nav_icon(k, "#9cc2ff" if checked else C_MUTED)))
-            b.setToolTip(f"{name} (Ctrl+{i + 1})")
+            b.setToolTip(
+                f"{name} sayfasını aç (Ctrl+{i + 1}) · "
+                "Ctrl+Alt+sayı mod uygular")
             self.nav_group.addButton(b, i)
             l.addWidget(b)
             if i == 0:
                 b.setChecked(True)
-            if i == 4:
+            if i == 5:
                 self.nav_update_btn = b
         l.addStretch()
 
@@ -3677,7 +3930,7 @@ class Main(QMainWindow):
 
     def _init_shortcuts(self):
         self._shortcuts = []
-        for i in range(6):
+        for i in range(7):
             sc = QShortcut(QKeySequence(f"Ctrl+{i + 1}"), self)
             sc.activated.connect(lambda idx=i: self._go(idx))
             self._shortcuts.append(sc)
@@ -3696,32 +3949,44 @@ class Main(QMainWindow):
             save_settings(self.settings)
 
     def _go(self, idx):
-        idx = max(0, min(5, int(idx)))
-        # Kamera yalnızca webcam sayfasındayken açık kalsın (gizlilik).
-        if idx != 2:
+        idx = max(0, min(6, int(idx)))
+        prev = self.stack.currentIndex()
+        if (prev == 0 and idx != 0
+                and not getattr(self, "_initial_nav", False)
+                and not self.settings.get("modes_onboarded", False)):
+            self.settings["modes_onboarded"] = True
+            save_settings(self.settings)
+        # Kamera yalnızca webcam/system sayfasındayken açık kalsın (gizlilik).
+        if idx != 3:
             self._webcam_stop_preview()
         self.stack.setCurrentIndex(idx)
-        if self.settings.get("last_page") != idx and not os.environ.get("MONSTER_GUI_PAGE"):
+        if (self.settings.get("last_page") != idx
+                and not os.environ.get("MONSTER_GUI_PAGE")
+                and not getattr(self, "_skip_initial_page_save", False)):
             self.settings["last_page"] = idx
             save_settings(self.settings)
         # Programatik gezinmede de menü seçimini senkron tut.
         if hasattr(self, "nav_group"):
             btn = self.nav_group.button(idx)
-            if btn is not None and not btn.isChecked():
-                btn.setChecked(True)
+            if btn is not None:
+                if not btn.isChecked():
+                    btn.setChecked(True)
+                if self.isVisible() and not btn.hasFocus():
+                    btn.setFocus(Qt.FocusReason.OtherFocusReason)
         self.page_title.setText(
-            ["İzleme", "Kontroller", "Sistem", "Temizlik", "Güncelleme",
-             "Çıktı"][idx])
+            ["Modlar", "İzleme", "Kontroller", "Sistem", "Temizlik",
+             "Güncelleme", "Çıktı"][idx])
         self.page_sub.setText([
+            "Mod kartları — tek tıkla uygula",
             "Canlı durum — 2 saniyede bir yenilenir",
             "Fan, klavye ışığı, batarya, güç ve ekran denetimleri",
-            "Disk sağlığı ve webcam ayarları — kamera önizlemesi",
+            "Disk sağlığı, webcam ayarları ve sistem ekstraları",
             "RAM, paket önbelleği, journal ve kullanıcı önbellekleri",
             "GitHub sürümlerini denetle, indir ve kur",
             "Root işlemlerinin günlüğü",
         ][idx])
         self._update_section_subtitle()
-        if (idx == 4 and not self._update_checked
+        if (idx == 5 and not self._update_checked
                 and not self._update_busy):
             QTimer.singleShot(350, lambda: self._update_check(silent=False))
 
@@ -3777,101 +4042,245 @@ class Main(QMainWindow):
         except (OSError, ValueError):
             return None
 
-    def _mode_strip(self):
-        sa = ModeScrollArea()
-        sa.setObjectName("modeStrip")
+    def _make_preview_chip(self):
+        box = QFrame()
+        box.setObjectName("previewBox")
+        bl = QHBoxLayout(box)
+        bl.setContentsMargins(10, 2, 4, 2)
+        bl.setSpacing(6)
+        lbl = QLabel("")
+        lbl.setObjectName("previewText")
+        btn = QPushButton("Bitir")
+        btn.setObjectName("previewStop")
+        btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        btn.setToolTip("Önizlemeyi bitir ve kayıtlı moda dön")
+        btn.clicked.connect(self._clear_mode_preview)
+        bl.addWidget(lbl)
+        bl.addWidget(btn)
+        box.hide()
+        return box, lbl, btn
+
+    def _page_modes(self):
+        content = QWidget()
+        content.setObjectName("pageBody")
+        l = QVBoxLayout(content)
+        l.setContentsMargins(0, 0, 0, 0)
+        l.setSpacing(12)
+
+        top = QHBoxLayout()
+        top.setSpacing(8)
+        self.mode_status_bar = QFrame()
+        self.mode_status_bar.setObjectName("modeStatusBar")
+        sb = QHBoxLayout(self.mode_status_bar)
+        sb.setContentsMargins(12, 6, 12, 6)
+        sb.setSpacing(6)
+        self.mode_status_lbl = QLabel("Seçili mod yükleniyor…")
+        self.mode_status_lbl.setObjectName("modeStatusText")
+        self.mode_status_lbl.setWordWrap(True)
+        sb.addWidget(self.mode_status_lbl, 1)
+        top.addWidget(self.mode_status_bar, 1)
+        (self.modes_preview_box, self.modes_preview_lbl,
+         self.preview_stop_btn) = self._make_preview_chip()
+        top.addWidget(self.modes_preview_box)
+        self.mode_new_btn = QPushButton("＋ Yeni mod")
+        self.mode_new_btn.setObjectName("secondary")
+        self.mode_new_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.mode_new_btn.setAccessibleName("Yeni mod oluştur")
+        self.mode_new_btn.clicked.connect(lambda: self._open_mode_editor(None))
+        top.addWidget(self.mode_new_btn)
+        l.addLayout(top)
+
+        self.auto_banner = Card()
+        self.auto_banner.setObjectName("autoBanner")
+        bl = QHBoxLayout(self.auto_banner)
+        bl.setContentsMargins(16, 12, 14, 12)
+        bl.setSpacing(12)
+        auto_icon = QLabel()
+        auto_icon.setFixedSize(32, 32)
+        auto_icon.setPixmap(mode_color_icon(
+            modelib.AUTO_MODE["color"], "auto", 32).pixmap(32, 32))
+        bl.addWidget(auto_icon, 0, Qt.AlignmentFlag.AlignTop)
+        tv = QVBoxLayout()
+        tv.setSpacing(2)
+        self.auto_banner_title = QLabel("Otomatik")
+        self.auto_banner_title.setStyleSheet("font-size: 16px; font-weight: 700;")
+        self.auto_banner_rules = QLabel("")
+        self.auto_banner_rules.setObjectName("muted")
+        self.auto_banner_rules.setWordWrap(True)
+        self.auto_banner_now = QLabel("")
+        self.auto_banner_now.setObjectName("muted")
+        tv.addWidget(self.auto_banner_title)
+        tv.addWidget(self.auto_banner_rules)
+        tv.addWidget(self.auto_banner_now)
+        bl.addLayout(tv, 1)
+        self.auto_banner_badge = QLabel("● Aktif")
+        self.auto_banner_badge.setObjectName("modeBadge")
+        self.auto_banner_badge.hide()
+        bl.addWidget(self.auto_banner_badge, 0, Qt.AlignmentFlag.AlignTop)
+        bv = QVBoxLayout()
+        bv.setSpacing(6)
+        self.auto_select_btn = QPushButton("Otomatik modu seç")
+        self.auto_select_btn.setObjectName("modeApply")
+        self.auto_select_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_select_btn.setAccessibleName("Otomatik modu seç")
+        self.auto_select_btn.clicked.connect(
+            lambda: self.select_mode(modelib.AUTO_ID))
+        self.auto_rules_btn = QPushButton("Kuralları düzenle")
+        self.auto_rules_btn.setObjectName("modeApply")
+        self.auto_rules_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.auto_rules_btn.setAccessibleName("Otomatik mod kurallarını düzenle")
+        self.auto_rules_btn.clicked.connect(self._open_auto_rules_editor)
+        bv.addWidget(self.auto_select_btn)
+        bv.addWidget(self.auto_rules_btn)
+        bl.addLayout(bv)
+        l.addWidget(self.auto_banner)
+
+        self.mode_grid_host = QWidget()
+        self.mode_grid_host.setObjectName("modeGridHost")
+        self.mode_grid = QGridLayout(self.mode_grid_host)
+        self.mode_grid.setContentsMargins(0, 0, 0, 0)
+        self.mode_grid.setSpacing(14)
+        l.addWidget(self.mode_grid_host)
+        l.addStretch()
+
+        sa = QScrollArea()
+        sa.setObjectName("modesPage")
         sa.setWidgetResizable(True)
         sa.setFrameShape(QFrame.Shape.NoFrame)
-        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
-        sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        sa.setFixedHeight(100)
-        body = QWidget()
-        body.setObjectName("modeStripBody")
-        lay = QHBoxLayout(body)
-        lay.setContentsMargins(0, 0, 0, 2)
-        lay.setSpacing(10)
-        self.mode_strip_layout = lay
-        self.mode_strip = sa
-        self.mode_strip_body = body
-        self.mode_group = QButtonGroup(self)
-        self.mode_group.setExclusive(True)
-        sa.setWidget(body)
+        sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        sa.setWidget(content)
+        self.modes_scroll = sa
         self._rebuild_mode_cards()
         return sa
 
     def _rebuild_mode_cards(self):
-        lay = getattr(self, "mode_strip_layout", None)
-        if lay is None:
+        if not hasattr(self, "mode_grid"):
             return
-        if hasattr(self, "mode_group"):
-            for old in self.mode_group.buttons():
-                self.mode_group.removeButton(old)
-        while lay.count():
-            item = lay.takeAt(0)
+        while self.mode_grid.count():
+            item = self.mode_grid.takeAt(0)
             w = item.widget()
             if w is not None:
+                w.setParent(None)
                 w.deleteLater()
         self.mode_cards = {}
-        cards = [dict(modelib.AUTO_MODE)] + list(self.mode_store.get("modes", []))
-        for mode in cards:
+        self.mode_card_widgets = []
+        for mode in self.mode_store.get("modes", []):
             mid = mode.get("id")
             if not mid:
                 continue
-            b = QPushButton()
-            b.setObjectName("modeCard")
-            b.setCheckable(True)
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.setFixedSize(236, 82)
-            b.setIcon(mode_color_icon(mode.get("color", C_ACCENT),
-                                      mode.get("icon", "custom"), 18))
-            b.setIconSize(QSize(18, 18))
-            b.clicked.connect(
+            card = ModeCard(mode)
+            card._apply_cb = lambda mode_id=mid: self.select_mode(mode_id)
+            card.apply_btn.clicked.connect(
                 lambda _=False, mode_id=mid: self.select_mode(mode_id))
-            b.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
-            b.customContextMenuRequested.connect(
-                lambda pos, mode_id=mid, btn=b:
-                self._mode_card_menu(mode_id, btn.mapToGlobal(pos)))
-            self.mode_group.addButton(b)
-            menu_btn = QPushButton("⋯", b)
-            menu_btn.setObjectName("cardMenu")
-            menu_btn.setFixedSize(24, 24)
-            menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-            menu_btn.setToolTip("Mod menüsü: düzenle, kopyala, sil")
-            menu_btn.setAccessibleName(f"Mod menüsü: {mode.get('name', mid)}")
-            menu_btn.move(236 - 29, 5)
-            menu_btn.clicked.connect(
-                lambda _=False, mode_id=mid, mb=menu_btn:
-                self._mode_card_menu(mode_id, mb.mapToGlobal(mb.rect().bottomLeft())))
-            lay.addWidget(b)
-            self.mode_cards[mid] = (b, mode)
-        add_btn = QPushButton("+ Yeni mod\nTüm ayarları tek modda topla")
-        add_btn.setObjectName("modeCard")
+            card._menu_cb = lambda c=card, mode_id=mid: self._mode_card_menu(
+                mode_id, c.mapToGlobal(QPoint(8, c.height())))
+            card.menu_btn.clicked.connect(
+                lambda _=False, mode_id=mid, btn=card.menu_btn:
+                self._mode_card_menu(mode_id, btn.mapToGlobal(btn.rect().bottomLeft())))
+            card.customContextMenuRequested.connect(
+                lambda pos, mode_id=mid, c=card:
+                self._mode_card_menu(mode_id, c.mapToGlobal(pos)))
+            self.mode_cards[mid] = (card, mode)
+            self.mode_card_widgets.append(card)
+        add_btn = QPushButton("＋ Yeni mod\nTüm ayarları tek modda topla")
+        add_btn.setObjectName("modeAddCard")
+        add_btn.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+        add_btn.setFixedHeight(104)
         add_btn.setCursor(Qt.CursorShape.PointingHandCursor)
-        add_btn.setFixedSize(236, 82)
-        add_btn.setIcon(mode_color_icon("#64748b", "custom", 18))
-        add_btn.setIconSize(QSize(18, 18))
-        add_btn.setToolTip("Yeni bir mod oluştur ve ana sayfaya ekle")
+        add_btn.setIcon(mode_color_icon("#64748b", "custom", 24))
+        add_btn.setIconSize(QSize(24, 24))
+        add_btn.setToolTip("Yeni bir mod oluştur ve Modlar ekranına ekle")
         add_btn.setAccessibleName("Yeni mod oluştur")
-        add_btn.clicked.connect(lambda _=False: self._open_mode_editor(None))
-        lay.addWidget(add_btn)
+        add_btn.clicked.connect(lambda: self._open_mode_editor(None))
         self.mode_add_btn = add_btn
-        lay.addStretch(1)
+        self.mode_card_widgets.append(add_btn)
+        self._layout_mode_cards()
         self._rebuild_mode_shortcuts()
         self._refresh_mode_ui()
+        focus_id = getattr(self, "_focus_mode_after_rebuild", None)
+        if focus_id:
+            self._focus_mode_after_rebuild = None
+            if focus_id == modelib.AUTO_ID:
+                if (hasattr(self, "auto_rules_btn")
+                        and hasattr(self, "stack")
+                        and self.stack.currentIndex() == 0):
+                    self.auto_rules_btn.setFocus(
+                        Qt.FocusReason.OtherFocusReason)
+            else:
+                item = self.mode_cards.get(focus_id)
+                if item is not None:
+                    item[0].setFocus(Qt.FocusReason.OtherFocusReason)
+                    card = item[0]
+                    QTimer.singleShot(0, lambda c=card, mid=focus_id:
+                                      self._focus_mode_card(c, mid))
         QTimer.singleShot(80, self._scroll_mode_into_view)
 
+    def _focus_mode_card(self, card, mode_id):
+        item = self.mode_cards.get(mode_id) if hasattr(self, "mode_cards") else None
+        if item is not None and item[0] is card and card.isVisible():
+            card.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    def _mode_grid_columns(self):
+        width = max(0, self.width())
+        if width >= 1200:
+            return 3
+        if width >= 720:
+            return 2
+        return 1
+
+    def _layout_mode_cards(self):
+        if not hasattr(self, "mode_grid") or not hasattr(self, "mode_card_widgets"):
+            return
+        while self.mode_grid.count():
+            self.mode_grid.takeAt(0)
+        cols = self._mode_grid_columns()
+        self.mode_grid_cols = cols
+        for i, widget in enumerate(self.mode_card_widgets):
+            self.mode_grid.addWidget(widget, i // cols, i % cols)
+        for c in range(3):
+            self.mode_grid.setColumnStretch(c, 1 if c < cols else 0)
+
     def _scroll_mode_into_view(self, mode_id=None):
-        if not hasattr(self, "mode_strip"):
+        if not hasattr(self, "modes_scroll"):
             return
         mid = mode_id or self.mode_store.get("active", modelib.AUTO_ID)
-        item = self.mode_cards.get(mid)
-        if not item:
+        if mid == modelib.AUTO_ID:
+            self.modes_scroll.ensureWidgetVisible(self.auto_banner, 16, 16)
             return
-        btn = item[0]
-        bar = self.mode_strip.horizontalScrollBar()
-        view = self.mode_strip.viewport().width()
-        target = btn.x() - max(0, (view - btn.width()) // 2)
-        bar.setValue(max(0, min(bar.maximum(), target)))
+        item = self.mode_cards.get(mid) if hasattr(self, "mode_cards") else None
+        if item:
+            self.modes_scroll.ensureWidgetVisible(item[0], 16, 16)
+
+    def _show_monitor_mode_menu(self):
+        menu = QMenu(self)
+        active_id = self.mode_store.get("active", modelib.AUTO_ID)
+        auto_act = menu.addAction("Otomatik")
+        auto_act.setCheckable(True)
+        auto_act.setChecked(active_id == modelib.AUTO_ID)
+        auto_act.triggered.connect(
+            lambda _=False: self.select_mode(modelib.AUTO_ID))
+        menu.addSeparator()
+        for idx, mode in enumerate(self.mode_store.get("modes", [])):
+            mid = mode.get("id")
+            if not mid:
+                continue
+            label = mode.get("name", "Mod")
+            if idx < 9:
+                label += f"\tCtrl+Alt+{idx + 1}"
+            act = menu.addAction(label)
+            act.setCheckable(True)
+            act.setChecked(active_id == mid)
+            act.triggered.connect(
+                lambda _=False, mode_id=mid: self.select_mode(mode_id))
+        menu.addSeparator()
+        menu.addAction("Modlar ekranı…", self._open_modes_page)
+        menu.exec(self.monitor_mode_menu_btn.mapToGlobal(
+            self.monitor_mode_menu_btn.rect().bottomLeft()))
+
+    def _open_modes_page(self):
+        if not self.isVisible():
+            self.show_window()
+        self._go(0)
 
     def _refresh_mode_ui(self):
         store = self.mode_store
@@ -3904,68 +4313,71 @@ class Main(QMainWindow):
         if not resolved_id and active == "auto":
             resolved_id = modelib.resolve_active(
                 store, ac_online() == 1, game_running_py())
-        for mid, (btn, mode) in self.mode_cards.items():
+
+        active_name = ("Otomatik → " + (self._mode_name(resolved_id) or "?")) \
+            if active == "auto" else (self._mode_name(active) or active)
+
+        if hasattr(self, "auto_banner"):
+            is_auto_active = (active == modelib.AUTO_ID)
+            rn = self._mode_name(resolved_id) if resolved_id else None
+            self.auto_banner_rules.setText(
+                "Kurallar: " + self._mode_summary(dict(modelib.AUTO_MODE)))
+            if is_auto_active:
+                self.auto_banner_now.setText(
+                    "Şu an: " + (rn if rn else "çözümlenemedi"))
+            else:
+                self.auto_banner_now.setText("Şu an seçili değil")
+            self.auto_banner.setProperty(
+                "active", "true" if is_auto_active else "false")
+            self.auto_banner_badge.setVisible(is_auto_active)
+            self.auto_select_btn.setText(
+                "Aktif" if is_auto_active else "Otomatik modu seç")
+            self.auto_select_btn.setEnabled(not is_auto_active)
+            self.auto_banner.style().unpolish(self.auto_banner)
+            self.auto_banner.style().polish(self.auto_banner)
+            self.auto_banner.update()
+
+        for mid, (card, mode) in getattr(self, "mode_cards", {}).items():
             is_active = (mid == active)
             is_resolved = (active == "auto" and mid == resolved_id)
-            name = mode.get("name", mid)
-            title = ("● " if is_active else "") + name
-            if mid == "auto" and active == "auto" and resolved_id:
-                title += " → " + (self._mode_name(resolved_id) or resolved_id)
             summary = self._mode_summary(mode)
-            fm = QFontMetrics(btn.font())
-            maxw = 168
-            title = fm.elidedText(title, Qt.TextElideMode.ElideRight, maxw)
-            summary = fm.elidedText(summary, Qt.TextElideMode.ElideRight, maxw)
-            btn.setText(f"{title}\n{summary}")
-            btn.blockSignals(True)
-            btn.setChecked(is_active)
-            btn.blockSignals(False)
+            card.update_state(is_active, is_resolved, summary)
             idx = next((i for i, m in enumerate(self.mode_store.get("modes", []))
                         if m.get("id") == mid), None)
             shortcut = f"Ctrl+Alt+{idx + 1}" if idx is not None and idx < 9 else ""
-            tip_parts = [mode.get("description") or name]
-            if mid == "auto":
-                tip_parts.append("Kurallar: " + self._mode_summary(mode))
-            tip_parts.append("Sağ tık veya ⋯: düzenle, kopyala, sil")
+            tip_parts = [mode.get("description") or mode.get("name", mid)]
+            tip_parts.append("⋯ veya sağ tık: düzenle, kopyala, sil")
             if shortcut:
                 tip_parts.append(f"{shortcut}: bu modu uygula")
-            tip = "\n".join(tip_parts)
-            btn.setToolTip(tip)
-            acc_desc = f"{summary}."
-            if is_active:
-                acc_desc += " Şu an seçili."
-            if is_resolved:
-                acc_desc += " Otomatik mod tarafından seçiliyor."
-            acc_desc += " Menü için Sağ tık veya ⋯."
-            btn.setAccessibleName(f"Mod: {name}")
-            btn.setAccessibleDescription(acc_desc)
-            btn.setProperty("active", "true" if is_active else "false")
-            btn.setProperty("resolved", "true" if is_resolved else "false")
-            btn.style().unpolish(btn)
-            btn.style().polish(btn)
-            btn.update()
+            card.setToolTip("\n".join(tip_parts))
+            card.menu_btn.setAccessibleName(
+                f"Mod menüsü: {mode.get('name', mid)}")
+
         if active == "auto":
             rn = self._mode_name(resolved_id) if resolved_id else None
             self.profile_lbl.setText(
                 f"Otomatik → {rn}" if rn else "Otomatik")
         else:
             self.profile_lbl.setText(f"{self._mode_name(active) or '—'}")
-        if hasattr(self, "mode_status_lbl"):
-            active_name = ("Otomatik → " + (self._mode_name(resolved_id) or "?")) \
-                if active == "auto" else (self._mode_name(active) or active)
-            hint = "  ·  Karta tıkla: uygula · Sağ tık / ⋯: düzenle · Ctrl+Alt+1–9"
-            if self._preview_active and self._preview_until_ts:
-                rem = int(self._preview_until_ts - time.time())
-                if rem <= 0:
-                    self._preview_active = False
-                    self._preview_until_ts = None
-                    self._preview_name = ""
-                    rem = 0
-                    st_txt = f"Önizleme süresi doldu; kayıtlı mod: {active_name}"
-                else:
-                    st_txt = (f"Önizleme: {self._preview_name or active_name} • "
-                              f"kalan {rem // 60}:{rem % 60:02d}")
-            elif self._mode_apply_pending:
+
+        preview_rem = 0
+        preview_txt = ""
+        if self._preview_active and self._preview_until_ts:
+            rem = int(self._preview_until_ts - time.time())
+            if rem <= 0:
+                self._preview_active = False
+                self._preview_until_ts = None
+                self._preview_name = ""
+                st_txt = f"Önizleme süresi doldu; kayıtlı mod: {active_name}"
+            else:
+                preview_rem = rem
+                preview_txt = (f"Önizleme: {self._preview_name or active_name} • "
+                               f"kalan {rem // 60}:{rem % 60:02d}")
+                st_txt = preview_txt
+        else:
+            st_txt = ""
+        if not st_txt:
+            if self._mode_apply_pending:
                 st_txt = f"Mod uygulanıyor: {active_name}…"
             elif errors:
                 st_txt = "Kısmen uygulandı: " + "; ".join(str(e) for e in errors[:2])
@@ -3978,7 +4390,34 @@ class Main(QMainWindow):
                 st_txt = f"✓ {active_name} uygulandı" + (f" • {stamp}" if stamp else "")
             else:
                 st_txt = f"Seçili mod: {active_name}"
-            self.mode_status_lbl.setText(st_txt + hint)
+        hint_wide = self.width() >= 900
+        self._status_hint_wide = hint_wide
+        hint = ("  ·  Karta tıkla: uygula · ⋯: düzenle · Ctrl+Alt+1–9"
+                if hint_wide else "")
+        if preview_txt:
+            status_txt = f"Önizleme sürüyor · kayıtlı mod: {active_name}"
+        else:
+            status_txt = st_txt
+        if hasattr(self, "mode_status_lbl"):
+            self.mode_status_lbl.setText(status_txt + hint)
+        preview_on = bool(preview_txt)
+        for attr in ("modes_preview_box", "monitor_preview_box"):
+            box = getattr(self, attr, None)
+            if box is not None:
+                box.setVisible(preview_on)
+        for attr in ("modes_preview_lbl", "monitor_preview_lbl"):
+            lbl = getattr(self, attr, None)
+            if lbl is not None:
+                lbl.setText(preview_txt if preview_on else "")
+
+        if hasattr(self, "monitor_mode_btn"):
+            active_mode = self._mode_by_id(active) or dict(modelib.AUTO_MODE)
+            self.monitor_mode_btn.setIcon(mode_color_icon(
+                active_mode.get("color", C_ACCENT),
+                active_mode.get("icon", "custom"), 18))
+            self.monitor_mode_btn.setText(f"Mod: {active_name}")
+            self.monitor_mode_btn.setAccessibleName(
+                f"Etkin mod: {active_name}. Modlar ekranını açar")
         if hasattr(self, "auto_profile_cb"):
             self.auto_profile_cb.blockSignals(True)
             self.auto_profile_cb.setChecked(active == "auto")
@@ -3998,6 +4437,7 @@ class Main(QMainWindow):
             return
         caps = mode_caps_now()
         self.mode_caps = caps
+        self.settings["modes_onboarded"] = True
         self.mode_store["active"] = mode_id
         if mode_id != modelib.AUTO_ID:
             mode = self._mode_by_id(mode_id)
@@ -4016,6 +4456,7 @@ class Main(QMainWindow):
         if not modelib.save_store(PROFILES_FILE, self.mode_store):
             self.toast("Profiller yazılamadı", ok=False)
         self.profiles = modelib.legacy_profiles(self.mode_store, caps)
+        self._focus_mode_after_rebuild = mode_id
         self._rebuild_mode_cards()
         self._rebuild_profile_buttons()
         if hasattr(self, "tray_menu"):
@@ -4130,6 +4571,7 @@ class Main(QMainWindow):
                 toast_text="Otomatik kurallar kaydedildi")
             return
         new_mode = dlg.mode_data()
+        self.settings["modes_onboarded"] = True
         modes = self.mode_store.setdefault("modes", [])
         idx = next((i for i, m in enumerate(modes)
                     if m.get("id") == new_mode.get("id")), None)
@@ -4326,11 +4768,29 @@ class Main(QMainWindow):
         l = QVBoxLayout(content)
         l.setContentsMargins(0, 0, 0, 0)
         l.setSpacing(12)
-        l.addWidget(self._mode_strip())
-        self.mode_status_lbl = QLabel("Seçili mod yükleniyor…")
-        self.mode_status_lbl.setObjectName("muted")
-        self.mode_status_lbl.setWordWrap(True)
-        l.addWidget(self.mode_status_lbl)
+        mrow = QHBoxLayout()
+        mrow.setSpacing(8)
+        self.monitor_mode_btn = QPushButton("Mod: —")
+        self.monitor_mode_btn.setObjectName("modeChip")
+        self.monitor_mode_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.monitor_mode_btn.setIconSize(QSize(18, 18))
+        self.monitor_mode_btn.setFixedHeight(44)
+        self.monitor_mode_btn.setToolTip("Modlar ekranını aç (Ctrl+1)")
+        self.monitor_mode_btn.clicked.connect(self._open_modes_page)
+        mrow.addWidget(self.monitor_mode_btn)
+        self.monitor_mode_menu_btn = QPushButton("▾")
+        self.monitor_mode_menu_btn.setObjectName("segS")
+        self.monitor_mode_menu_btn.setFixedSize(40, 44)
+        self.monitor_mode_menu_btn.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.monitor_mode_menu_btn.setToolTip("Hızlı mod geçişi")
+        self.monitor_mode_menu_btn.setAccessibleName("Hızlı mod menüsü")
+        self.monitor_mode_menu_btn.clicked.connect(self._show_monitor_mode_menu)
+        mrow.addWidget(self.monitor_mode_menu_btn)
+        mrow.addStretch()
+        (self.monitor_preview_box, self.monitor_preview_lbl,
+         self.monitor_preview_stop) = self._make_preview_chip()
+        mrow.addWidget(self.monitor_preview_box)
+        l.addLayout(mrow)
 
         grid = QGridLayout()
         grid.setSpacing(14)
@@ -4342,7 +4802,9 @@ class Main(QMainWindow):
         self.g_ram = Gauge("RAM", "%", 100)
         gauges = (self.g_cpu, self.g_gpu, self.g_gpu_load,
                   self.g_fan1, self.g_fan2, self.g_ram)
-        for i, g in enumerate(gauges):
+        self._monitor_grid = grid
+        self._monitor_gauge_cards = []
+        for g in gauges:
             card = Card()
             card.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Expanding)
             cl = QVBoxLayout(card)
@@ -4354,18 +4816,17 @@ class Main(QMainWindow):
                 rb.setCursor(Qt.CursorShape.PointingHandCursor)
                 rb.clicked.connect(self.clean_ram)
                 cl.addWidget(rb)
-            grid.addWidget(card, i // 3, i % 3)
-        for c in range(3):
-            grid.setColumnStretch(c, 1)
-        for r in range(2):
-            grid.setRowStretch(r, 1)
-        l.addLayout(grid, 1)
+            self._monitor_gauge_cards.append(card)
+        for r in range(4):
+            grid.setRowStretch(r, 0)
 
-        row = QHBoxLayout()
-        row.setSpacing(14)
-        row.addWidget(self._battery_card(), 1)
-        row.addWidget(self._pl_card(), 1)
-        l.addLayout(row)
+        self._monitor_bottom = QBoxLayout(QBoxLayout.Direction.LeftToRight)
+        self._monitor_bottom.setSpacing(14)
+        self._monitor_bottom.addWidget(self._battery_card(), 1)
+        self._monitor_bottom.addWidget(self._pl_card(), 1)
+        self._layout_monitor_cards()
+        l.addLayout(grid, 1)
+        l.addLayout(self._monitor_bottom)
 
         # Kucuk ekranlarda da tasmasin: kaydirilabilir sayfa
         sa = QScrollArea()
@@ -4373,7 +4834,32 @@ class Main(QMainWindow):
         sa.setFrameShape(QFrame.Shape.NoFrame)
         sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         sa.setWidget(content)
+        self.monitor_content = content
+        self.monitor_scroll = sa
         return sa
+
+    def _monitor_columns(self):
+        return 3 if self.width() >= 860 else 2
+
+    def _layout_monitor_cards(self):
+        if not hasattr(self, "_monitor_grid"):
+            return
+        while self._monitor_grid.count():
+            self._monitor_grid.takeAt(0)
+        cols = self._monitor_columns()
+        self._monitor_grid_cols = cols
+        cards = self._monitor_gauge_cards
+        for i, card in enumerate(cards):
+            self._monitor_grid.addWidget(card, i // cols, i % cols)
+        for c in range(3):
+            self._monitor_grid.setColumnStretch(c, 1 if c < cols else 0)
+        rows = (len(cards) + cols - 1) // cols
+        for r in range(4):
+            self._monitor_grid.setRowStretch(r, 1 if r < rows else 0)
+        if hasattr(self, "_monitor_bottom"):
+            self._monitor_bottom.setDirection(
+                QBoxLayout.Direction.TopToBottom if self.width() < 920
+                else QBoxLayout.Direction.LeftToRight)
 
     def _battery_card(self):
         card = Card()
@@ -4459,7 +4945,7 @@ class Main(QMainWindow):
         if not hasattr(self, "stack"):
             return
         idx = self.stack.currentIndex()
-        if idx == 1 and hasattr(self, "ctl_tabs"):
+        if idx == 2 and hasattr(self, "ctl_tabs"):
             tips = ("Fan hızı ve EC otomatik fan",
                     "CPU güç limitleri, governor/EPP ve frekans",
                     "Klavye ışığı ve ekran parlaklığı",
@@ -4467,7 +4953,7 @@ class Main(QMainWindow):
             self.page_sub.setText(tips[self.ctl_tabs.currentIndex()]
                                   if 0 <= self.ctl_tabs.currentIndex() < len(tips)
                                   else "Kontroller")
-        elif idx == 2 and hasattr(self, "sys_tabs"):
+        elif idx == 3 and hasattr(self, "sys_tabs"):
             tips = ("Disk sağlığı, kullanım ve okuma/yazma",
                     "Kamera gücü, görüntü ayarları ve önizleme",
                     "Sistem ekstraları (anlık uygulama)",
