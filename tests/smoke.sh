@@ -14,7 +14,7 @@ python3 -m py_compile gui/monstergui.py gui/modes.py
 echo "==> surum"
 ver="$(./monsterctl --version | head -1)"
 echo "  $ver"
-echo "$ver" | grep -q 'v1\.5\.0'
+echo "$ver" | grep -q 'v1\.5\.1'
 
 echo "==> yardim"
 ./monsterctl --help >/dev/null 2>&1 || true
@@ -71,7 +71,9 @@ for want in ("kbd_led_dir", "kbd_apply_direct", "load_kbd_settings",
              "_preview_mode_candidate", "_clear_mode_preview",
              "_rebuild_mode_shortcuts", "_page_modes",
              "_layout_mode_cards", "_show_monitor_mode_menu",
-             "_open_modes_page", "ModeEditorDialog",
+             "_open_modes_page", "_mode_key_toggled",
+             "_suppress_tcc_shortcut",
+             "ModeEditorDialog",
              "_restore_ui_from_last_settings",
              "reset_fan", "reset_kbd", "reset_battery",
              "reset_power_limits", "reset_cpu", "reset_display",

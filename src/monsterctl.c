@@ -3324,7 +3324,7 @@ static int cmd_doctor(int argc, char **argv)
 	if (!acpi_path) fails++;
 	if (!svc_active) fails++;
 	if (!json) {
-		printf("OpenMonster tanilama (v1.5.0)\n");
+		printf("OpenMonster tanilama (v1.5.1)\n");
 		printf("[%s] Klavye LED: %s | parlaklik=%d/%d | renk=%s\n",
 		       led_ok ? "OK" : "HATA", led, bri, maxb, cbuf[0] ? cbuf : "-");
 		printf("[%s] LED yazma izni: %s\n",
@@ -3901,10 +3901,13 @@ static int cmd_awake(int argc, char **argv)
 // pkexec ile BIR KEZ acilir; sonraki komutlar sifresiz calisir.
 // Protokol: her satir bir subkomut (orn "fan 60 --fan both", "kbd color 0 80 255").
 // Cikti: cmd_* cikti metinleri + her komut islemi sonunda "RC <kod>" satiri.
-// Ayrica "Uniwill WMI hotkeys" cihazindan gelen ozel tuslar (fan/profil tusu,
-// Tuxedo'da Meta+Alt+F6 -> KEY_F6) "EVENT fankey" satiri olarak bildirilir.
+// Ayrica "Uniwill WMI hotkeys" cihazindan gelen ozel tuslar (gosterge/fan
+// tusu -> KEY_F14, Tuxedo'da Meta+Alt+F6 -> KEY_F6) "EVENT fankey" satiri
+// olarak bildirilir.
 
-static int open_hotkeys(void)
+static long long monotonic_ms(void);
+
+static int open_hotkeys(const char *needle)
 {
 	DIR *d = opendir("/dev/input");
 	if (!d) return -1;
@@ -3918,7 +3921,7 @@ static int open_hotkeys(void)
 		if (f < 0) continue;
 		char name[256] = "";
 		if (ioctl(f, EVIOCGNAME(sizeof(name)), name) >= 0 &&
-		    strstr(name, "Uniwill")) {
+		    strstr(name, needle)) {
 			fd = f;
 			break;
 		}
@@ -3928,15 +3931,47 @@ static int open_hotkeys(void)
 	return fd;
 }
 
+static void handle_hotkey_fd(int fd, long long *last_key_ms)
+{
+	struct input_event ev[16];
+	ssize_t r = read(fd, ev, sizeof(ev));
+	if (r <= 0) return;
+	for (ssize_t i = 0; i < r / (ssize_t)sizeof(ev[0]); i++) {
+		if (ev[i].type != EV_KEY || ev[i].value != 1) continue;
+		int code = ev[i].code;
+		if (code == KEY_LEFTMETA || code == KEY_LEFTALT ||
+		    code == KEY_LEFTSHIFT || code == KEY_LEFTCTRL ||
+		    code == KEY_RIGHTMETA || code == KEY_RIGHTALT)
+			continue;
+		if (code == KEY_F14 || code == KEY_F6) {
+			*last_key_ms = monotonic_ms();
+			printf("EVENT fankey\n");
+		} else {
+			printf("EVENT key:%d\n", code);
+		}
+		fflush(stdout);
+	}
+}
+
+static long long monotonic_ms(void)
+{
+	struct timespec ts;
+	clock_gettime(CLOCK_MONOTONIC, &ts);
+	return (long long)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
+}
+
 // Fiziksel fan tusu EC'de "full fan mode" bitini (0x0751 bit6) cevirebilir;
-// OS'a tus olayi gelmese bile bunu yakala.
-static void check_ec_fankey(uint8_t *last)
+// OS'a tus olayi gelmese bile bunu yakala. Ayni basista KEY_F14 olayi da
+// geldiyse cift tetiklemeyi onlemek icin EC yolunu sustur.
+static void check_ec_fankey(uint8_t *last, long long last_key_ms)
 {
 	uint8_t v = 0;
 	if (ec_read_raw(EC_MANUAL_FAN_CTRL, &v) != 0) return;
 	if ((v & 0x40) && !(*last & 0x40)) {
-		printf("EVENT fankey\n");
-		fflush(stdout);
+		if (monotonic_ms() - last_key_ms > 2500) {
+			printf("EVENT fankey\n");
+			fflush(stdout);
+		}
 		ec_write_raw(EC_MANUAL_FAN_CTRL, (uint8_t)(v & ~0x40));
 		v &= (uint8_t)~0x40;
 	}
@@ -3999,48 +4034,49 @@ static int cmd_helper(void)
 	puts("helper ready");
 	fflush(stdout);
 
-	int hk = open_hotkeys();
+	int hk = open_hotkeys("Uniwill");
+	int hk_tux = open_hotkeys("TUXEDO Keyboard");
+	if (hk_tux == hk) hk_tux = -1;
 	if (hk >= 0) {
 		printf("hotkeys: Uniwill WMI tuslari dinleniyor\n");
 		fflush(stdout);
 	} else {
 		fprintf(stderr, "hotkeys: Uniwill WMI cihazi bulunamadi\n");
 	}
-	struct pollfd fds[2];
+	if (hk_tux >= 0) {
+		printf("hotkeys: TUXEDO Keyboard tuslari dinleniyor\n");
+		fflush(stdout);
+	}
+	struct pollfd fds[3];
+	int nfds = 1;
 	fds[0].fd = STDIN_FILENO; fds[0].events = POLLIN; fds[0].revents = 0;
-	fds[1].fd = hk;           fds[1].events = POLLIN; fds[1].revents = 0;
+	if (hk >= 0) {
+		fds[nfds].fd = hk; fds[nfds].events = POLLIN; fds[nfds].revents = 0;
+		nfds++;
+	}
+	if (hk_tux >= 0) {
+		fds[nfds].fd = hk_tux; fds[nfds].events = POLLIN; fds[nfds].revents = 0;
+		nfds++;
+	}
 
 	char buf[65536];
 	size_t blen = 0;
 	uint8_t ec_last = 0;
+	long long last_key_ms = 0;
 	(void)ec_read_raw(EC_MANUAL_FAN_CTRL, &ec_last);
 	while (1) {
-		int pr = poll(fds, hk >= 0 ? 2 : 1, 1000);
+		int pr = poll(fds, nfds, 1000);
 		if (pr < 0) {
 			if (errno == EINTR) continue;
 			break;
 		}
 		if (pr == 0) { // zaman asimi: EC tuş durumunu kontrol et
-			check_ec_fankey(&ec_last);
+			check_ec_fankey(&ec_last, last_key_ms);
 			continue;
 		}
-		if (hk >= 0 && (fds[1].revents & POLLIN)) {
-			struct input_event ev[8];
-			ssize_t r = read(hk, ev, sizeof(ev));
-			for (ssize_t i = 0; i < r / (ssize_t)sizeof(ev[0]); i++) {
-				if (ev[i].type != EV_KEY || ev[i].value != 1) continue;
-				int code = ev[i].code;
-				if (code == KEY_LEFTMETA || code == KEY_LEFTALT ||
-				    code == KEY_LEFTSHIFT || code == KEY_LEFTCTRL ||
-				    code == KEY_RIGHTMETA || code == KEY_RIGHTALT)
-					continue;
-				if (code == KEY_F6) {
-					printf("EVENT fankey\n");
-				} else {
-					printf("EVENT key:%d\n", code);
-				}
-				fflush(stdout);
-			}
+		for (int fi = 1; fi < nfds; fi++) {
+			if (fds[fi].revents & POLLIN)
+				handle_hotkey_fd(fds[fi].fd, &last_key_ms);
 		}
 		if (fds[0].revents & (POLLIN | POLLHUP)) {
 			if (blen >= sizeof(buf) - 1) blen = 0;
@@ -4059,6 +4095,7 @@ static int cmd_helper(void)
 		}
 	}
 	if (hk >= 0) close(hk);
+	if (hk_tux >= 0) close(hk_tux);
 	return 0;
 }
 
@@ -4090,7 +4127,7 @@ static void usage_to(FILE *out)
 		"  sudo monsterctl webcam status | power on|off\n"
 		"  sudo monsterctl cleanup ram | journal [MB] | pkgcache | syscache |\n"
 		"                         orphans [--remove] | flatpak | docker\n",
-		"v1.5.0");
+		"v1.5.1");
 }
 
 static void usage(void)
@@ -4102,7 +4139,7 @@ int main(int argc, char **argv)
 {
 	if (argc < 2) { usage(); return 2; }
 	if (strcmp(argv[1], "--version") == 0 || strcmp(argv[1], "-V") == 0) {
-		printf("monster-ctl v1.5.0\n");
+		printf("monster-ctl v1.5.1\n");
 		return 0;
 	}
 	if (strcmp(argv[1], "--help") == 0 || strcmp(argv[1], "-h") == 0) {

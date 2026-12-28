@@ -596,5 +596,71 @@ class GuiModeTests(unittest.TestCase):
         self.assertEqual(app.page_title.text(), "İzleme")
         app.close()
 
+    def test_physical_mode_key_cycle_toggle_and_debounce(self):
+        app = self._make_app()
+        # Arayüzde varsayılan olarak açık.
+        self.assertTrue(app.mode_key_cb.isChecked())
+        ids = [m["id"] for m in app.mode_store["modes"] if m.get("id")]
+        self.assertGreaterEqual(len(ids), 2)
+        active = app.mode_store["active"]
+        self.assertIn(active, ids)
+        nxt = ids[(ids.index(active) + 1) % len(ids)]
+        app._last_fankey_ts = 0.0
+        app.on_helper_event("fankey")
+        self.assertEqual(app.mode_store["active"], nxt)
+        # Aynı basıştan gelen çift olay (EC + KEY_F14) tek adım ilerletir.
+        app.on_helper_event("fankey")
+        self.assertEqual(app.mode_store["active"], nxt)
+        # KEY_F14 sayısal olay adı da desteklenir.
+        app._last_fankey_ts = 0.0
+        nxt2 = ids[(ids.index(nxt) + 1) % len(ids)]
+        app.on_helper_event("key:184")
+        self.assertEqual(app.mode_store["active"], nxt2)
+        # Otomatikten ilk manuel moda geçer.
+        app.select_mode("auto")
+        app._last_fankey_ts = 0.0
+        app.on_helper_event("fankey")
+        self.assertEqual(app.mode_store["active"], ids[0])
+        # Kapatınca olay yok sayılır ve tercih kalıcı olur.
+        app.mode_key_cb.setChecked(False)
+        active_now = app.mode_store["active"]
+        app._last_fankey_ts = 0.0
+        app.on_helper_event("fankey")
+        self.assertEqual(app.mode_store["active"], active_now)
+        with open(m.SETTINGS_FILE, encoding="utf-8") as f:
+            saved = json.load(f)
+        self.assertIs(saved.get("mode_key_enabled"), False)
+        # Tekrar açılınca döngü kaldığı yerden devam eder.
+        app.mode_key_cb.setChecked(True)
+        expected = ids[(ids.index(active_now) + 1) % len(ids)]
+        app._last_fankey_ts = 0.0
+        app.on_helper_event("fankey")
+        self.assertEqual(app.mode_store["active"], expected)
+        app.close()
+
+    def test_mode_editor_auto_data_rules_only(self):
+        app = self._make_app()
+        caps = modelib.normalize_caps(app.mode_caps)
+        dlg = m.ModeEditorDialog(None, None, app.mode_store, caps,
+                                 rules_only=True)
+        self.assertEqual(dlg.windowTitle(), "Otomatik mod kuralları")
+        ids = [mode["id"] for mode in app.mode_store["modes"]
+               if mode.get("id")]
+        game = dlg.auto_combos["game"]
+        game.setCurrentIndex(game.findData(ids[-1]))
+        ac = dlg.auto_combos["ac"]
+        ac.setCurrentIndex(ac.findData(ids[0]))
+        bat = dlg.auto_combos["bat"]
+        bat.setCurrentIndex(0)  # — (kullanma)
+        dlg.auto_on_battery.setChecked(True)
+        rules = dlg.auto_data()
+        self.assertEqual([r["when"] for r in rules], ["game", "ac"])
+        self.assertEqual(rules[0]["mode"], ids[-1])
+        self.assertTrue(rules[0]["on_battery"])
+        self.assertEqual(rules[1]["mode"], ids[0])
+        self.assertNotIn("on_battery", rules[1])
+        dlg.close()
+        app.close()
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

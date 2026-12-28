@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# OpenMonster GUI v1.5.0 (PyQt6): modern koyu tema + ring gostergeli panel
+# OpenMonster GUI v1.5.1 (PyQt6): modern koyu tema + ring gostergeli panel
 # - Acilista BIR KEZ pkexec sifre penceresi; sonraki komutlar sifresiz (monsterctl helper)
 # - Root islemleri proje icindeki guncel binary ile yapilir.
 # - Sistem tepsisi: arka planda temizlik / fan / RGB hizli islemleri.
@@ -7,6 +7,7 @@
 
 import os
 import re
+import ast
 import copy
 import glob
 import json
@@ -56,7 +57,7 @@ except ImportError:
 
 APP_NAME = "OpenMonster"
 APP_ID = "openmonster"
-APP_VERSION = "1.5.0"
+APP_VERSION = "1.5.1"
 GITHUB_REPO = "talhayksk/openmonster"
 RELEASES_API = f"https://api.github.com/repos/{GITHUB_REPO}/releases/latest"
 RELEASES_PAGE = f"https://github.com/{GITHUB_REPO}/releases"
@@ -2006,6 +2007,21 @@ class ModeEditorDialog(QDialog):
         self.preview_btn.setText(
             f"Önizleme: {rem // 60}:{rem % 60:02d} kalan (yenile)")
 
+    def auto_data(self):
+        rules = []
+        for when in ("game", "ac", "bat"):
+            combo = getattr(self, "auto_combos", {}).get(when)
+            if combo is None:
+                continue
+            mid = combo.currentData()
+            if not mid:
+                continue
+            item = {"when": when, "mode": mid}
+            if when == "game":
+                item["on_battery"] = bool(self.auto_on_battery.isChecked())
+            rules.append(item)
+        return rules
+
     def mode_data(self):
         mode = copy.deepcopy(self.original) if self.original else {}
         mode["name"] = self.name.text().strip()
@@ -3235,6 +3251,7 @@ class Main(QMainWindow):
         if self.settings.get("auto_update_check", True):
             QTimer.singleShot(4200, lambda: self._update_check(silent=True))
         self.refresh()
+        QTimer.singleShot(300, self._suppress_tcc_shortcut)
         if self.start_hidden and getattr(self, "tray", None) and self.tray.isVisible():
             self.tray.showMessage(APP_NAME, "Arka planda çalışıyor. Menü için simgeye sağ tıklayın.",
                                   QSystemTrayIcon.MessageIcon.Information, 3500)
@@ -4089,6 +4106,21 @@ class Main(QMainWindow):
         self.mode_new_btn.clicked.connect(lambda: self._open_mode_editor(None))
         top.addWidget(self.mode_new_btn)
         l.addLayout(top)
+
+        key_row = QHBoxLayout()
+        key_row.setSpacing(8)
+        self.mode_key_cb = QCheckBox("Fiziksel mod tuşu ile sırayla geçiş")
+        self.mode_key_cb.setToolTip(
+            "Klavyedeki gösterge (fan) tuşuna her basışta Modlar "
+            "ekranındaki modları sırayla uygular; Otomatik dahil değildir.")
+        self.mode_key_cb.setAccessibleName(
+            "Fiziksel mod tuşu ile modlar arasında sırayla geçiş")
+        self.mode_key_cb.setChecked(
+            bool(self.settings.get("mode_key_enabled", True)))
+        self.mode_key_cb.toggled.connect(self._mode_key_toggled)
+        key_row.addWidget(self.mode_key_cb)
+        key_row.addStretch()
+        l.addLayout(key_row)
 
         self.auto_banner = Card()
         self.auto_banner.setObjectName("autoBanner")
@@ -7384,20 +7416,95 @@ class Main(QMainWindow):
     def _add_profile(self):
         self._open_mode_editor(None)
 
-    # ---- fiziksel fan/profil tusu ----
+    # ---- fiziksel fan/profil tusu (KEY_F14 / KEY_F6 / EC biti) ----
+    def _suppress_tcc_shortcut(self):
+        """KDE'de TCC'nin Meta+Alt+F6 kısayolu fiziksel mod tuşuyla çakışır."""
+        if os.environ.get("MONSTER_GUI_NO_ROOT") == "1":
+            return
+        if not self.settings.get("mode_key_enabled", True):
+            return
+        if "KDE" not in os.environ.get("XDG_CURRENT_DESKTOP", "").upper():
+            return
+        gdbus = shutil.which("gdbus")
+        if not gdbus:
+            return
+        base = [gdbus, "call", "--session", "--dest", "org.kde.kglobalaccel"]
+        try:
+            info = subprocess.run(
+                base + ["--object-path",
+                        "/component/com_tuxedocomputers_tcc_desktop",
+                        "--method",
+                        "org.kde.kglobalaccel.Component.allShortcutInfos"],
+                capture_output=True, text=True, timeout=2)
+            if info.returncode != 0 or "_launch" not in info.stdout:
+                return
+            m = re.search(r"Default Context',\s*(?:@ai\s*)?\[([^\]]*)\]",
+                          info.stdout)
+            if not m or not m.group(1).strip():
+                return
+            acts = subprocess.run(
+                base + ["--object-path", "/kglobalaccel",
+                        "--method",
+                        "org.kde.KGlobalAccel.allActionsForComponent",
+                        "['com.tuxedocomputers.tcc.desktop']"],
+                capture_output=True, text=True, timeout=2)
+            if acts.returncode != 0:
+                return
+            data = ast.literal_eval(acts.stdout.strip())
+            actions = data[0] if data else []
+            ids = next((a for a in actions
+                        if isinstance(a, list) and len(a) >= 2
+                        and a[1] == "_launch"), None)
+            if not ids:
+                return
+            res = subprocess.run(
+                base + ["--object-path", "/kglobalaccel",
+                        "--method",
+                        "org.kde.KGlobalAccel.setForeignShortcut",
+                        repr(ids), "@ai []"],
+                capture_output=True, text=True, timeout=2)
+            if res.returncode == 0:
+                self.log("TCC Meta+Alt+F6 kısayolu devre dışı bırakıldı "
+                         "(fiziksel mod tuşu).")
+        except (OSError, subprocess.SubprocessError, ValueError, SyntaxError):
+            return
+
+    def _mode_key_toggled(self, checked):
+        self.settings["mode_key_enabled"] = bool(checked)
+        save_settings(self.settings)
+        self.log("Fiziksel mod tuşu: " + ("açık" if checked else "kapalı"))
+        if checked:
+            self._suppress_tcc_shortcut()
+
     def on_helper_event(self, name):
-        if name == "fankey":
+        if name in ("fankey", "key:184"):
+            if not self.settings.get("mode_key_enabled", True):
+                self.log("Fiziksel mod tuşu kapalı; olay yok sayıldı.")
+                return
+            now = time.monotonic()
+            if now - getattr(self, "_last_fankey_ts", 0.0) < 0.4:
+                return
+            self._last_fankey_ts = now
             self._cycle_profile()
         elif name:
             self.log(f"Fiziksel tuş olayı: {name}")
 
     def _cycle_profile(self):
-        if not self.profiles:
+        modes = [m for m in self.mode_store.get("modes", [])
+                 if isinstance(m, dict) and m.get("id")]
+        if not modes:
             return
-        self._profile_idx = (self._profile_idx + 1) % len(self.profiles)
-        prof = self.profiles[self._profile_idx]
-        self.log(f"Fiziksel tuş → profil: {prof['name']}")
-        self.apply_profile(prof)
+        active = self.mode_store.get("active", modelib.AUTO_ID)
+        ids = [m.get("id") for m in modes]
+        if active in ids:
+            idx = (ids.index(active) + 1) % len(modes)
+        else:
+            idx = 0
+        self._profile_idx = idx
+        mode = modes[idx]
+        name = mode.get("name") or mode.get("id")
+        self.log(f"Fiziksel tuş → mod: {name}")
+        self.select_mode(mode["id"])
 
     # ---- klavye animasyonlari ----
     ANIM_MODES = ("rainbow", "breathe", "heartbeat", "fire", "fade", "strobe")

@@ -1,7 +1,7 @@
 %global debug_package %{nil}
 
 Name:           openmonster
-Version:        1.5.0
+Version:        1.5.1
 Release:        1%{?dist}
 Summary:        Monster/Uniwill laptop control center for Linux
 
@@ -92,6 +92,13 @@ systemctl daemon-reload >/dev/null 2>&1 || :
 %{_unitdir}/monster-ctrl-profile.service
 
 %changelog
+* Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.5.1-1
+- Enable the physical performance/mode key (Uniwill WMI KEY_F14,
+  TUXEDO KEY_F6) to cycle through the modes shown on the Modlar screen
+  in display order, skipping Automatic. The feature is enabled by
+  default and can be disabled from the Modlar page; EC/key double
+  events are debounced.
+
 * Mon Dec 28 2026 Talha Yuksek <talha.yuksek@hotmail.com> - 1.5.0-1
 - Add dedicated Modlar screen as first sidebar item (Ctrl+1) with
   onboarding-only first launch, responsive 3/2/1-column card grid,

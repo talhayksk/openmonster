@@ -5,7 +5,7 @@ set -euo pipefail
 
 SRC="${SRC:-/src}"
 OUT="${OUT:-/out}"
-VERSION="${VERSION:-1.5.0}"
+VERSION="${VERSION:-1.5.1}"
 REL="${REL:-1}"
 ARCH="${ARCH:-amd64}"
 
